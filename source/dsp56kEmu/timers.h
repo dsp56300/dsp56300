@@ -1,5 +1,6 @@
 #pragma once
 
+#include "esaiclock.h"
 #include "types.h"
 
 #include "dsp56kBase/bitfield.h"
@@ -134,6 +135,10 @@ namespace dsp56k
 
 		void setDSP(const DSP* _dsp);
 
+		// What the timers count. The chip clocks them with half the core clock, which is Cycles. Instructions is the
+		// default because devices were tuned with it, and it runs a timer two to three times too slow
+		void setClockSource(EsxiClock::ClockSource _clockSource);
+
 		void setTimerUpdateInterval(const TWord _instructions);
 
 		void setSymbols(Disassembler& _disasm) const;
@@ -162,8 +167,16 @@ namespace dsp56k
 
 		void injectInterrupt(TWord _vba, uint32_t _index) const;
 
+		// The peripherals are scheduled in instructions, which take about three cycles each. A delay in cycles is cut to a
+		// quarter to call back early rather than late: an early call finds nothing to do yet and asks again
+		uint32_t toInstructions(const uint64_t _delay) const
+		{
+			return static_cast<uint32_t>(m_clockSource == EsxiClock::ClockSource::Cycles ? _delay >> 2 : _delay);
+		}
+
 		const uint64_t* m_dspInstructionCounter = nullptr;
 		TWord m_timerupdateInterval = 2048;
+		EsxiClock::ClockSource m_clockSource = EsxiClock::ClockSource::Instructions;
 
 		IPeripherals& m_peripherals;
 		const TWord m_vbaBase;

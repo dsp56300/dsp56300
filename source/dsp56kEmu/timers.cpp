@@ -21,7 +21,7 @@ namespace dsp56k
 		const auto diff = clock - m_lastClock;
 
 		if(diff < m_timerupdateInterval)
-			return static_cast<uint32_t>(m_timerupdateInterval - diff);
+			return toInstructions(m_timerupdateInterval - diff);
 
 		const uint32_t diffDiv2 = static_cast<uint32_t>(diff >> 1);
 
@@ -62,7 +62,7 @@ namespace dsp56k
 
 		if(diff > m_timerupdateInterval<<1)
 			return 0;
-		return static_cast<uint32_t>((m_timerupdateInterval << 1) - diff);
+		return toInstructions((m_timerupdateInterval << 1) - diff);
 	}
 
 	namespace
@@ -280,7 +280,14 @@ namespace dsp56k
 
 	void Timers::setDSP(const DSP* _dsp)
 	{
-		m_dspInstructionCounter = &_dsp->getInstructionCounter();
+		m_dspInstructionCounter = m_clockSource == EsxiClock::ClockSource::Cycles ? &_dsp->getCycles() : &_dsp->getInstructionCounter();
+		m_lastClock = *m_dspInstructionCounter;
+	}
+
+	void Timers::setClockSource(const EsxiClock::ClockSource _clockSource)
+	{
+		m_clockSource = _clockSource;
+		setDSP(&m_peripherals.getDSP());
 	}
 
 	void Timers::setTimerUpdateInterval(const TWord _instructions)
