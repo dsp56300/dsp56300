@@ -613,7 +613,10 @@ namespace dsp56k
 
 		if(_chain)
 		{
-			if(info.terminationReason == JitBlockInfo::TerminationReason::Branch && !info.hasFlag(JitBlockInfo::Flags::ModeChange))
+			// A branch at an interrupt vector leaves the interrupt for its target, DSP::execInterrupt has to see where it went.
+			// Linked, the target would run as part of the interrupt, and the interrupted PC be restored afterwards. A call is
+			// not linked anyway: it forms a long interrupt, which changes the mode
+			if(info.terminationReason == JitBlockInfo::TerminationReason::Branch && !info.hasFlag(JitBlockInfo::Flags::ModeChange) && !isFastInterrupt)
 			{
 				// if the last instruction of a JIT block is a branch to an address known at compile time, and this branch is fixed, i.e. is not dependent
 				// on a condition: Store that address to be able to call the next JIT block from the current block without having to have a transition to the C++ code

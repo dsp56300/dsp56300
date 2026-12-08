@@ -219,7 +219,15 @@ namespace dsp56k
 			{
 				m_processingMode = DefaultPreventInterrupt;
 				m_interruptFunc = &dspExecDefaultPreventInterrupt;
-				setPC(pc);
+
+				// A jump at the vector is a change of flow and no fast interrupt (manual 2.3.2.8): the DSP continues at its
+				// target and nothing is stacked, as in the interpreter. Otherwise the block wrote no PC, or in dynamic mode
+				// its fall through inside the vector table. A vector block does not link its target, see JitBlock::emit
+				const auto pcNow = getPC().var;
+				if(pcNow == pc.var || isVectorAddress(pcNow))
+					setPC(pc);
+				else
+					m_jit.checkModeChange();
 			}
 			else
 			{

@@ -8457,6 +8457,7 @@ namespace dsp56k
 		loopEndFollowsLA();
 		loopEndFollowsLAFromInterrupt();
 		vbaMovesVectorTable();
+		jumpAtVectorTransfersControl();
 		movepWritesRegister();
 		conditionalCallAtVectorAddress();
 		callInsideLoopAtVectorAddress();
@@ -9398,6 +9399,53 @@ namespace dsp56k
 		verify(dsp.regs().sp.var == 0);
 
 		dsp.regs().vba.var = 0;
+	}
+
+	/*	A jump at an interrupt vector is a change of flow and no fast interrupt (manual 2.3.2.8): the DSP continues at its
+		target, nothing is stacked and the interrupted routine does not resume. Firmware uses it for host commands that
+		start a program. A one word jump at IRQA, a two word one at IRQB.
+	*/
+	void UnitTests::jumpAtVectorTransfersControl()
+	{
+		for(const TWord vector : {static_cast<TWord>(Vba_IRQA), static_cast<TWord>(Vba_IRQB)})
+		{
+			dsp.resetHW();
+			dsp.regs().r[3].var = 0;
+			dsp.regs().r[4].var = 0;
+
+			if(vector == Vba_IRQA)
+			{
+				emitToMemory("jmp $a10", vector);
+				emitToMemory("nop", vector + 1);
+			}
+			else
+			{
+				emitToMemory(0x0af080, 0xa10, vector);					// jmp >$a10
+			}
+
+			emitToMemory("move (r3)+", 0xa10);
+			emitToMemory("rts", 0xa11);								// returns to the caller of the abandoned routine
+
+			TWord pc = 0x800;
+			pc = emitToMemory(0x00fcb8, 0, pc);						// andi #$fc,mr, the interrupt is taken after this
+			for(auto i = 0; i < 8; ++i)
+				pc = emitToMemory("nop", pc);
+			pc = emitToMemory("move (r4)+", pc);					// the interrupted routine must not resume
+			emitToMemory("rts", pc);
+
+			pc = 0x100;
+			pc = emitToMemory("jsr $800", pc);
+			const auto returnPC = pc;
+			emitToMemory("nop", pc);
+
+			dsp.injectInterrupt(vector);
+			dsp.setPC(0x100);
+			execUntil(returnPC, 1000);
+
+			verify(dsp.regs().r[3].var == 1);
+			verify(dsp.regs().r[4].var == 0);
+			verify(dsp.regs().sp.var == 0);
+		}
 	}
 
 	/*	MOVEP from an I/O address into a register writes that register, and the JIT's register analysis has to know it.
