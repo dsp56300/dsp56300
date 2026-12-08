@@ -10,6 +10,12 @@ namespace dsp56k
 {
 	uint32_t Timers::exec() noexcept
 	{
+		if(!m_timers[0].m_tcsr.test(Timer::M_TE) && !m_timers[1].m_tcsr.test(Timer::M_TE) && !m_timers[2].m_tcsr.test(Timer::M_TE))
+		{
+			m_lastClock = *m_dspInstructionCounter;
+			return IPeripherals::MaxDelayCycles;
+		}
+
 		// Prescaler Counter
 		// The prescaler counter is a 21-bit counter that is decremented on the rising edge of the prescaler input clock.
 		// The counter is enabled when at least one of the three timers is enabled (i.e., one or more of the timer enable
@@ -197,6 +203,9 @@ namespace dsp56k
 		// If the timer gets enabled, reset the counter register with the load register content
 		if (!t.m_tcsr.test(Timer::M_TE) && bittest<TWord, Timer::M_TE>(_val))
 		{
+			if(!m_timers[0].m_tcsr.test(Timer::M_TE) && !m_timers[1].m_tcsr.test(Timer::M_TE) && !m_timers[2].m_tcsr.test(Timer::M_TE))
+				m_lastClock = *m_dspInstructionCounter;
+
 			// In timer (0-3) and watchdog (9-10) modes, the counter is preloaded with the TLR value after
 			// the TE bit is set and the first internal or external clock signal is received.
 			const auto m = mode(_index);
