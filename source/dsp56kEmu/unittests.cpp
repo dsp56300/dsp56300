@@ -8456,6 +8456,7 @@ namespace dsp56k
 		trapContinues();
 		loopEndFollowsLA();
 		loopEndFollowsLAFromInterrupt();
+		vbaMovesVectorTable();
 		movepWritesRegister();
 		conditionalCallAtVectorAddress();
 		callInsideLoopAtVectorAddress();
@@ -9344,6 +9345,59 @@ namespace dsp56k
 			verify(dsp.regs().sp.var == 0);
 			verify((dsp.getSR().var & (SR_LF | SR_FV)) == 0);
 		}
+	}
+
+	/*	The vector base address register moves the interrupt vector table: an interrupt starts at VBA + vector, as a fast
+		interrupt or, with a JSR there, as a long one. Firmware that moves its table to $F00 depends on it. The table at 0
+		holds code that must not run.
+	*/
+	void UnitTests::vbaMovesVectorTable()
+	{
+		constexpr TWord vba = 0xf00;
+
+		dsp.resetHW();
+		for(auto r = 0; r < 3; ++r)
+			dsp.regs().r[r].var = 0;
+		dsp.regs().vba.var = vba;
+
+		emitToMemory("move (r2)+", Vba_IRQA);
+		emitToMemory("move (r2)+", Vba_IRQA + 1);
+		emitToMemory("move (r2)+", Vba_IRQB);
+		emitToMemory("move (r2)+", Vba_IRQB + 1);
+
+		emitToMemory("move (r0)+", vba + Vba_IRQA);				// fast interrupt
+		emitToMemory("nop", vba + Vba_IRQA + 1);
+		emitToMemory("jsr $a00", vba + Vba_IRQB);				// long interrupt
+		emitToMemory("move (r1)+", 0xa00);
+		emitToMemory(0x000004, 0, 0xa01);						// rti
+
+		TWord pc = 0x800;
+		pc = emitToMemory(0x00fcb8, 0, pc);						// andi #$fc,mr, both interrupts are taken after this
+		for(auto i = 0; i < 8; ++i)
+			pc = emitToMemory("nop", pc);
+		emitToMemory("rts", pc);
+
+		pc = 0x100;
+		pc = emitToMemory("jsr $800", pc);
+		const auto returnPC = pc;
+		emitToMemory("nop", pc);
+
+		// one after the other: the JIT takes interrupts between blocks, and with both pending the second one would only
+		// be taken once the routine has already returned to returnPC
+		dsp.injectInterrupt(Vba_IRQA);
+		dsp.setPC(0x100);
+		execUntil(returnPC, 1000);
+
+		dsp.injectInterrupt(Vba_IRQB);
+		dsp.setPC(0x100);
+		execUntil(returnPC, 1000);
+
+		verify(dsp.regs().r[0].var == 1);
+		verify(dsp.regs().r[1].var == 1);
+		verify(dsp.regs().r[2].var == 0);
+		verify(dsp.regs().sp.var == 0);
+
+		dsp.regs().vba.var = 0;
 	}
 
 	/*	MOVEP from an I/O address into a register writes that register, and the JIT's register analysis has to know it.

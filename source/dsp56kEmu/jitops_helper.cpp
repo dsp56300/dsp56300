@@ -216,7 +216,7 @@ namespace dsp56k
 		}
 		else if (m_fastInterruptMode == FastInterruptMode::Dynamic)
 		{
-			/*	A block below Vba_End is only a fast interrupt if the DSP is actually servicing
+			/*	A block in the vector table is only a fast interrupt if the DSP is actually servicing
 				one, in which case the address to push is the interrupted program's PC and it
 				lives in the register. Dynamic mode exists precisely because a device may also
 				run ordinary code in the vector region, reached by a plain jump or call - and

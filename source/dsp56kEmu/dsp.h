@@ -253,7 +253,7 @@ namespace dsp56k
 		}
 
 		void	execInterrupts					();
-		void	execInterrupt					(uint32_t vba);
+		void	execInterrupt					(uint32_t _vector);
 		void	execDefaultPreventInterrupt		();
 
 		bool	readReg							( EReg _reg, TReg8& _res ) const;
@@ -291,6 +291,10 @@ namespace dsp56k
 		bool			injectInterrupt					(uint32_t _interruptVectorAddress);
 		bool			injectInterruptImmediate		(uint32_t _interruptVectorAddress);
 		bool			isInterruptMasked				(const TWord _vba) const;
+
+		// true if _pc lies in the 256 word interrupt vector table, which starts at VBA[23:8]. The JIT asks this when it
+		// compiles a block, so code compiled before the program moves the table keeps the old answer
+		bool			isVectorAddress					(TWord _pc) const;
 
 		void			injectExternalInterrupt			(const TWord _vba);
 		void			processExternalInterrupts		();

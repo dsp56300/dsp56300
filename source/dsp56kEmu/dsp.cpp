@@ -196,8 +196,12 @@ namespace dsp56k
 		execInterrupt(vba);
 	}
 
-	void DSP::execInterrupt(const TWord vba)
+	void DSP::execInterrupt(const TWord _vector)
 	{
+		// The vector base address register moves the whole table: the interrupt starts at VBA[23:8] plus the vector.
+		// Its low 8 bits read as zero on the chip
+		const TWord vba = (reg.vba.var & 0xffff00) + _vector;
+
 		pcCurrentInstruction = vba;
 		m_processingMode = FastInterrupt;
 
@@ -1436,6 +1440,11 @@ namespace dsp56k
 		const auto minPrio = mr().var & 0x3;
 
 		return prio < minPrio;
+	}
+
+	bool DSP::isVectorAddress(const TWord _pc) const
+	{
+		return (_pc - (reg.vba.var & 0xffff00)) < Vba_End;
 	}
 
 	void DSP::injectExternalInterrupt(const TWord _vba)

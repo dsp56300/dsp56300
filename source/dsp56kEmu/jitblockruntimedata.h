@@ -63,7 +63,7 @@ namespace dsp56k
 		TWord getPMemSize() const { return m_info.memSize; }
 		TWord getPCNext() const { return getPCFirst() + getPMemSize(); }
 
-		bool isFastInterrupt() const { return getPCFirst() < Vba_End; }
+		bool isFastInterrupt() const { return m_info.isFastInterrupt; }
 
 		void finalize(const TJitFunc& _func, const asmjit::CodeHolder& _codeHolder);
 

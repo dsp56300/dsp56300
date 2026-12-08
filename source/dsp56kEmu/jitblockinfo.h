@@ -65,6 +65,8 @@ namespace dsp56k
 			ccrRead = 0;
 			ccrWrite = 0;
 			ccrOverwrite = 0;
+
+			isFastInterrupt = false;
 		}
 
 		TerminationReason terminationReason = TerminationReason::None;
@@ -77,6 +79,7 @@ namespace dsp56k
 		RegisterMask writtenRegs = RegisterMask::None;
 		TWord branchTarget = g_invalidAddress;
 		bool branchIsConditional = false;
+		bool isFastInterrupt = false;	// the block starts in the interrupt vector table, see DSP::isVectorAddress
 		TWord loopBegin = g_invalidAddress;
 		TWord loopEnd = g_invalidAddress;
 		uint32_t ccrRead = 0;

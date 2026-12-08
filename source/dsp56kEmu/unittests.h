@@ -227,6 +227,7 @@ namespace  dsp56k
 		void trapContinues();
 		void loopEndFollowsLA();
 		void loopEndFollowsLAFromInterrupt();
+		void vbaMovesVectorTable();
 		void movepWritesRegister();
 		void conditionalCallAtVectorAddress();
 		void callInsideLoopAtVectorAddress();

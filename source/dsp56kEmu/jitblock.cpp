@@ -55,7 +55,7 @@ namespace dsp56k
 		if(_opCycles)
 			_opCycles->clear();
 
-		const bool isFastInterrupt = _pc < Vba_End;
+		const bool isFastInterrupt = _dsp.isVectorAddress(_pc);
 
 		const TWord pcMax = isFastInterrupt ? (_pc + 2) : _dsp.memory().sizeP();
 
@@ -73,6 +73,7 @@ namespace dsp56k
 		auto& terminationReason = _info.terminationReason;
 
 		_info.pc = _pc;
+		_info.isFastInterrupt = isFastInterrupt;
 
 		/*	Whether a loop is a DO FOREVER is a property of the DO that opened it, so it can be
 			settled here instead of testing SR_FV at runtime on every iteration of every loop. Both
@@ -420,7 +421,7 @@ namespace dsp56k
 		m_chain = _chain;
 		m_coldCode.clear();
 
-		const bool isFastInterrupt = _pc < Vba_End;
+		const bool isFastInterrupt = dsp().isVectorAddress(_pc);
 		const auto fastInterruptMode = isFastInterrupt ? (m_config.dynamicFastInterrupts ? JitOps::FastInterruptMode::Dynamic : JitOps::FastInterruptMode::Static) : JitOps::FastInterruptMode::None;
 
 		dspAsm.clear();
