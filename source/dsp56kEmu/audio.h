@@ -100,9 +100,18 @@ namespace dsp56k
 
 			void copyTo(Frame& _target) const
 			{
-				_target.m_slotCount = m_slotCount;
+				const auto count = m_slotCount;
+				_target.m_slotCount = count;
 
-				::memcpy(_target.m_data.data(), m_data.data(), sizeof(m_data[0]) * m_slotCount);
+				if(count <= 4)
+				{
+					for(uint32_t i = 0; i < count; ++i)
+						_target.m_data[i] = m_data[i];
+				}
+				else
+				{
+					::memcpy(_target.m_data.data(), m_data.data(), sizeof(m_data[0]) * count);
+				}
 			}
 
 		private:
