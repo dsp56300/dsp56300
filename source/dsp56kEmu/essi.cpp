@@ -103,6 +103,10 @@ namespace dsp56k
 		{
 			m_rxSlotCounter = 0;
 			++m_rxFrameCounter;
+
+			// the receive last slot interrupt comes when the last slot of the frame has ended (56303UM 7.3.3)
+			if (m_crb.test(RegCRBbits::CRB_RLIE))
+				injectInterrupt(Vba_ESSI0receivelastslot);
 		}
 	}
 

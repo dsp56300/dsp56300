@@ -244,6 +244,7 @@ namespace dsp56k
 		esaiControlRegisterReadBack();
 		dmaPendingRequestAtArm();
 		essiDmaPendingRequestAtArm();
+		essiReceiveLastSlotInterrupt();
 		hostQueueDataWaitsForHostFlags();
 		hostQueueHostCommands();
 		hostStatusRegisterReadOnly();
@@ -2905,6 +2906,34 @@ namespace dsp56k
 		verify(dsp.aluA().var == 2);
 
 		dsp.resetHW();
+	}
+
+	/*	The ESSI receive last slot interrupt comes when the last slot of a frame has ended (56303UM 7.3.3), if the
+		program gave the ESSI a level in IPRP. It was never raised
+	*/
+	void UnitTests::essiReceiveLastSlotInterrupt()
+	{
+		Peripherals56303 periph;
+		PeripheralsNop periphNop;
+		Memory mem303(g_defaultMemoryValidator, 0x10000);
+		DSP dsp303(mem303, &periph, &periphNop);
+
+		auto& essi = periph.getEssi1();
+
+		essi.writeCRA(1 << Essi::CRA_DC0);							// two slots per frame
+		essi.writeCRB((1 << Essi::CRB_MOD) | (1 << Essi::CRB_RE) | (1 << Essi::CRB_RLIE));
+		essi.writeEmptyAudioIn(4);
+
+		// S1L = 0, ESSI1 is disabled
+		essi.execRX();
+		essi.execRX();
+		verify(!dsp303.hasPendingInterrupts());
+
+		periph.write(XIO_IPRP, 3 << 4);								// S1L: level 2
+		essi.execRX();												// slot 0
+		verify(!dsp303.hasPendingInterrupt(Vba_ESSI1receivelastslot));
+		essi.execRX();												// slot 1, the last one
+		verify(dsp303.hasPendingInterrupt(Vba_ESSI1receivelastslot));
 	}
 
 	/*	A masked interrupt stays pending while the peripherals keep running. The core used to stop them until the mask
