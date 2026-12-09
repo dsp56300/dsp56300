@@ -33,21 +33,27 @@ namespace dsp56k
 	TWord HDI08::readStatusRegister()
 	{
 		// Toggle HDI8 "Receive Data Full" bit
-		dsp56k::bitset<TWord, HSR_HRDF>(m_hsr, m_dataRX.empty() ? 0 : 1);
+		if(m_dataRX.empty())
+			m_hsr.fetch_and(~(uint64_t(1) << HSR_HRDF), std::memory_order_release);
+		else
+			m_hsr.fetch_or(TWord(1) << HSR_HRDF, std::memory_order_release);
 
-		// Apply pending host flags, if applicable
-		// taken in one go: a second change stored between a load and a store of -1 would be lost for good
-		const auto hf01 = m_pendingHostFlags01.exchange(-1, std::memory_order_acq_rel);
+		// Apply pending host flags only while the latch and HSR still match.
+		auto state = m_hsr.load(std::memory_order_acquire);
+		while(true)
+		{
+			const auto hf01 = static_cast<int32_t>(state >> 32);
+			if(hf01 < 0)
+				return static_cast<TWord>(state);
 
-		if(hf01 < 0)
-			return m_hsr;
-
-		m_hsr &= ~0x18;
-		m_hsr |= static_cast<uint32_t>(hf01);
-
-		m_callbackHostStateChanged();
-
-		return m_hsr;
+			const auto next = (uint64_t(0xffffffff) << 32) |
+				((state & uint64_t(0xffffffe7)) | static_cast<uint32_t>(hf01));
+			if(m_hsr.compare_exchange_weak(state, next, std::memory_order_acq_rel, std::memory_order_acquire))
+			{
+				m_callbackHostStateChanged();
+				return static_cast<TWord>(m_hsr.load(std::memory_order_acquire));
+			}
+		}
 	}
 
 	uint32_t HDI08::exec() noexcept
@@ -82,7 +88,7 @@ namespace dsp56k
 				if(interruptEnabled || dmaTriggered)
 				{
 					--m_pendingTXInterrupts;
-					dsp56k::bitset<TWord, HSR_HTDE>(m_hsr, 1);
+					m_hsr.fetch_or(TWord(1) << HSR_HTDE, std::memory_order_release);
 
 					if(interruptEnabled)
 						m_periph.getDSP().injectInterrupt(Vba_Host_Transmit_Data_Empty);
@@ -94,9 +100,9 @@ namespace dsp56k
 		{
 			if (m_dataTX.empty())
 			{
-				const auto hadHTDE = bittest(m_hsr, HSR_HTDE);
+				const auto hadHTDE = bittest(m_hsr.load(std::memory_order_acquire), HSR_HTDE);
 				const auto injectInterrupt = txInterruptEnabled() && !hadHTDE;
-				dsp56k::bitset<TWord, HSR_HTDE>(m_hsr, 1);
+				m_hsr.fetch_or(TWord(1) << HSR_HTDE, std::memory_order_release);
 //				if(!hadHTDE)
 //					LOG("HTDE=1");
 				if (injectInterrupt)
@@ -168,17 +174,22 @@ namespace dsp56k
 
 	void HDI08::setHostFlags(const uint8_t _flag0, const uint8_t _flag1)
 	{
-		m_pendingHostFlags01.store(-1, std::memory_order_release);
+		const auto flags = (uint64_t(_flag0 & 1) << HSR_HF0) | (uint64_t(_flag1 & 1) << HSR_HF1);
+		auto state = m_hsr.load(std::memory_order_acquire);
+		do
+		{
+			// Publish the complete pair and cancel the pending latch together.
+			const auto next = (uint64_t(0xffffffff) << 32) | (state & uint64_t(0xffffffe7)) | flags;
+			if(m_hsr.compare_exchange_weak(state, next, std::memory_order_acq_rel, std::memory_order_acquire))
+				break;
+		} while(true);
 
-		dsp56k::bitset<TWord, HSR_HF0>(m_hsr, _flag0);
-		dsp56k::bitset<TWord, HSR_HF1>(m_hsr, _flag1);
-
-//		LOG("Write HostFlags, HSR " << HEX(m_hsr));
+//		LOG("Write HostFlags, HSR " << HEX(m_hsr.load(std::memory_order_acquire)));
 	}
 
 	void HDI08::setHostFlagsWithWait(const uint8_t _flag0, const uint8_t _flag1)
 	{
-		const auto hsr = m_hsr;
+		const auto hsr = m_hsr.load(std::memory_order_acquire);
 		const auto target = (_flag0 ? 1:0) | (_flag1 ? 2:0);
 		if (((hsr>>3)&3) == target) 
 			return;
@@ -197,7 +208,7 @@ namespace dsp56k
 	bool HDI08::needsToWaitForHostFlags(const uint8_t _flag0, const uint8_t _flag1) const
 	{
 		const auto target = (_flag0?1:0) | (_flag1?2:0);
-		const auto hsr = m_hsr;
+		const auto hsr = m_hsr.load(std::memory_order_acquire);
 		if (((hsr>>3)&3)==target) 
 			return false;
 		return hasRXData();
@@ -207,8 +218,8 @@ namespace dsp56k
 	{
 		m_hcr.store(0, std::memory_order_relaxed);
 		m_hpcr = 0;
-		m_hsr = 0;
-		bitset<TWord, HSR_HTDE>(m_hsr, 1);
+		m_hsr.fetch_and(~uint64_t(0xffffffff), std::memory_order_release);
+		m_hsr.fetch_or(TWord(1) << HSR_HTDE, std::memory_order_release);
 		m_hddr = 0;
 		// m_hdr is not affected by reset
 	}
@@ -329,7 +340,7 @@ namespace dsp56k
 
 //		LOG("Write HDI08 HOTX " << HEX(_val));
 //		LOG("HTDE=0");
-		dsp56k::bitset<TWord, HSR_HTDE>(m_hsr, 0);
+		m_hsr.fetch_and(~(uint64_t(1) << HSR_HTDE), std::memory_order_release);
 
 		if(m_transmitDataAlwaysEmpty)
 			injectTXInterrupt();
@@ -353,12 +364,12 @@ namespace dsp56k
 		const auto hasTXInterrupt = txInterruptEnabled();
 		const auto hasRXInterrupt = rxInterruptEnabled();
 
-		if(!hadTXInterrupt && hasTXInterrupt && dsp56k::bittest<TWord, HSR_HTDE>(m_hsr))
+		if(!hadTXInterrupt && hasTXInterrupt && dsp56k::bittest<TWord, HSR_HTDE>(m_hsr.load(std::memory_order_acquire)))
 		{
 			if(m_transmitDataAlwaysEmpty)
 				++m_pendingTXInterrupts;
 			else
-				dsp56k::bitset<TWord, HSR_HTDE>(m_hsr, 0);	// force inject
+				m_hsr.fetch_and(~(uint64_t(1) << HSR_HTDE), std::memory_order_release);	// force inject
 		}
 
 		m_periph.setDelayCycles(0);

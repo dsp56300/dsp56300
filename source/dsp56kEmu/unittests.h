@@ -259,6 +259,7 @@ namespace  dsp56k
 		void hostQueueDataWaitsForHostFlags();
 		void hostQueueHostCommands();
 		void hostStatusRegisterReadOnly();
+		void hostStatusPendingAndReceive();
 		void movepPeripheralEa();
 		void shiTransmitEmptyAfterReset();
 		void maskedInterruptKeepsPeripheralsRunning();
