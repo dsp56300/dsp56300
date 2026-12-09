@@ -267,6 +267,7 @@ namespace  dsp56k
 		void esaiClockBacklogWaitsForRequest();
 		void writeRegAndJitMode();
 		void memoryMirror();
+		void transferScalingFlag();
 
 		Peripherals56362 peripheralsX;
 		Peripherals56367 peripheralsY;

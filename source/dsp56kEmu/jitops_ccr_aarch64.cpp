@@ -273,45 +273,6 @@ namespace dsp56k
 		copyBitToCCR(_alu, 23, CCRB_N);
 	}
 
-	void JitOps::ccr_s_update(const JitReg64& _alu)
-	{
-		const auto exit = m_asm.newLabel();
-
-		m_asm.tbnz(m_dspRegs.getSR(JitDspRegs::Read), asmjit::Imm(CCRB_S), exit);
-
-		const auto* mode = m_block.getMode();
-
-		if(mode)
-		{
-			const auto bit = 45 + g_aluBitOffset + (mode->testSR(SRB_S1) ? 1 : 0) - (mode->testSR(SRB_S0) ? 1 : 0);
-
-			const RegGP alu(m_block);
-			m_asm.lsr(alu, _alu, asmjit::Imm(bit));
-			m_asm.eor(alu, alu, alu, asmjit::arm::lsr(1));
-			copyBitToCCR(alu, 0, CCRB_S);
-		}
-		else
-		{
-			const RegGP bit(m_block);
-
-			{
-				const RegGP s0s1(m_block);
-				sr_getBitValue(s0s1, SRB_S1);
-				m_asm.add(bit, s0s1.get(), asmjit::Imm(45 + g_aluBitOffset));
-
-				sr_getBitValue(s0s1, SRB_S0);
-				m_asm.sub(bit, s0s1.get());
-			}
-
-			const RegGP alu(m_block);
-			m_asm.lsr(alu, _alu, bit.get());
-			m_asm.eor(alu, alu, alu, asmjit::arm::lsr(1));
-			copyBitToCCR(alu, 0, CCRB_S);
-		}
-
-		m_asm.bind(exit);
-	}
-
 	void JitOps::ccr_vl_update_ifNotZero()
 	{
 		ccr_update_ifNotZero(CCRB_V);

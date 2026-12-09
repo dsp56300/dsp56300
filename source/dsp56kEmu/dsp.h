@@ -535,23 +535,6 @@ namespace dsp56k
 		int 	sr_val_noCache			( SRBit _bitNum ) const				{ return (reg.sr.var >> _bitNum) & 1; }
 
 	private:
-		void	sr_s_update				()
-		{
-			if( sr_test_noCache(CCR_S) )
-				return;
-
-			const TWord offset = sr_val_noCache(SRB_S1) - sr_val_noCache(SRB_S0);
-			const TWord bitA = 46 + offset;
-			const TWord bitB = 45 + offset;
-
-			const TReg56 a = aluA();
-			const TReg56 b = aluB();
-
-			if	(	(bitvalue(a,bitA) != bitvalue(a,bitB))
-				|	(bitvalue(b,bitA) != bitvalue(b,bitB)) )
-				sr_set( CCR_S );
-		}
-
 		void	sr_e_update				( const TReg56& _ab )
 		{
 			/*
@@ -739,6 +722,7 @@ namespace dsp56k
 
 		template<typename T> T getA()
 		{
+			updateTransferScalingFlag(reg.a);
 			TReg56 temp = reg.a;
 			scale( temp );
 			T res;
@@ -748,11 +732,22 @@ namespace dsp56k
 
 		template<typename T> T getB()
 		{
+			updateTransferScalingFlag(reg.b);
 			TReg56 temp(reg.b);
 			scale(temp);
 			T res;
 			limit_transfer( res, temp );
 			return res;
+		}
+
+		void updateTransferScalingFlag(const TReg56& _src)
+		{
+			// FM table 5-3, page 5-15: S is sticky and tests the accumulator before scaling and limiting.
+			const int offset = sr_val_noCache(SRB_S0) - sr_val_noCache(SRB_S1);
+			const auto value = static_cast<uint64_t>(_src.var);
+			const auto bit = 45 + g_aluShift + offset;
+			if(((value >> bit) ^ (value >> (bit + 1))) & 1)
+				sr_set(CCR_S);
 		}
 
 		void scale( TReg56& _scale ) const
