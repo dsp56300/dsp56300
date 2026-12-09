@@ -11,8 +11,73 @@ namespace dsp56k
 		testCCCC();
 		testSubr();
 		testCycleAccounting();
+		testTerminateInDoLoop();
 		
 		runAllTests();
+	}
+
+	/*	A DO loop left by terminate() keeps its stack frames. Later exec() calls must not resume its body.
+	*/
+	void InterpreterUnitTests::testTerminateInDoLoop()
+	{
+		// terminate() is irreversible, so this DSP cannot use the shared fixture.
+		DefaultMemoryValidator validator;
+		Memory memory(validator, 0x1000, 0x1000, 0x1000);
+		Peripherals56367 periphY;
+		Peripherals56362 periphX(&periphY);
+		DSP target(memory, &periphX, &periphY);
+		target.setSR(0x300);
+
+		const auto write = [&](const char* _text, const TWord _pc)
+		{
+			const auto result = assembler.assemble(_text);
+			if(!result.success())
+				throw std::string("Assembly failed for: ") + _text;
+			for(TWord i = 0; i < result.wordCount; ++i)
+				target.memWriteP(_pc + i, result.word[i]);
+		};
+
+		write("do #$100,>$104", 0x100);
+		write("move (r0)+", 0x102);
+		write("nop", 0x103);
+		write("nop", 0x104);
+		target.setPC(0x100);
+
+		// Terminate from the loop's own peripheral callback, without a timing race.
+		bool stoppedInLoop = false;
+		periphX.setExecCallback([&]()
+		{
+			if(target.regs().sr.var & SR_LF)
+			{
+				stoppedInLoop = true;
+				target.terminate();
+			}
+			return 1;
+		});
+		target.execInterpreter();
+		verify(stoppedInLoop);
+		verify(target.regs().sr.var & SR_LF);
+		verify(target.regs().sc.var != 0);
+		verify(target.getInstructionCounter() < 0x100);
+
+		const auto pc = target.getPC();
+		const auto sp = target.regs().sp.var;
+		const auto sc = target.regs().sc.var;
+		const auto la = target.regs().la.var;
+		const auto lc = target.regs().lc.var;
+		const auto r0 = target.regs().r[0].var;
+		const auto instructions = target.getInstructionCounter();
+		const auto cycles = target.getCycles();
+		for(size_t i = 0; i < 128; ++i)
+			target.exec();
+		verify(target.getPC() == pc);
+		verify(target.regs().sp.var == sp);
+		verify(target.regs().sc.var == sc);
+		verify(target.regs().la.var == la);
+		verify(target.regs().lc.var == lc);
+		verify(target.regs().r[0].var == r0);
+		verify(target.getInstructionCounter() == instructions);
+		verify(target.getCycles() == cycles);
 	}
 
 	void InterpreterUnitTests::testCycleAccounting()
