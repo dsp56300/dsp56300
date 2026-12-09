@@ -194,6 +194,10 @@ namespace dsp56k
 
 		ASMJIT_FORCE_INLINE void exec() noexcept
 		{
+			// After terminate() nothing runs: an interpreter DO loop still has its frames stacked.
+			if(m_terminate.load(std::memory_order_relaxed))
+				return;
+
 			if(g_useJIT)
 				execJit();
 			else
