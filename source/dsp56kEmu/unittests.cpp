@@ -180,6 +180,7 @@ namespace dsp56k
 
 		// ALU extended
 		and_xxxx();
+		and_xxxxCcrClassification();
 		or_xxxx();
 		sub_xxxx();
 		cmp_xxxx();
@@ -206,6 +207,7 @@ namespace dsp56k
 		bchg();
 		bset();
 		btst();
+		btstCcrClassification();
 
 		// multiply
 		mpyi();
@@ -7037,6 +7039,73 @@ namespace dsp56k
 		});
 	}
 
+	bool UnitTests::classifiesCcrWrite(const TWord _opA)
+	{
+		const Opcodes opcodes;
+
+		Instruction instA = Invalid;
+		Instruction instB = Invalid;
+		opcodes.getInstructionTypes(_opA, instA, instB);
+
+		auto written = RegisterMask::None;
+		auto read = RegisterMask::None;
+		Opcodes::getRegisters(written, read, _opA, instA, instB);
+
+		return (written & RegisterMask::CCR) != RegisterMask::None;
+	}
+
+	void UnitTests::and_xxxxCcrClassification()
+	{
+		const auto check = [&](const char* _asmText, const CCRMask _bit, const bool _expected, const std::function<void()>& _prepare)
+		{
+			const auto assembled = assembler.assemble(_asmText);
+			if(!assembled.success())
+				throw std::string("Assembly failed for: ") + _asmText;
+
+			{
+				const Opcodes opcodes;
+				Instruction instA = Invalid;
+				Instruction instB = Invalid;
+				opcodes.getInstructionTypes(assembled.word[0], instA, instB);
+				verify(instA == And_xxxx);
+			}
+
+			runTest([&]()
+			{
+				_prepare();
+
+				if(_expected)
+					dsp.sr_clear(_bit);
+				else
+					dsp.sr_set(_bit);
+
+				emit(_asmText);
+			}, [&]()
+			{
+				verify((dsp.sr_test(_bit) != 0) == _expected);
+			});
+
+			verify(classifiesCcrWrite(assembled.word[0]));
+		};
+
+		check("and #>$000000,a", CCR_Z, true, [&]()
+		{
+			dsp.setALU(false, TReg56(static_cast<TReg56::MyType>(0x00ffffff000000)));
+		});
+		check("and #>$000000,b", CCR_Z, true, [&]()
+		{
+			dsp.setALU(true, TReg56(static_cast<TReg56::MyType>(0x00ffffff000000)));
+		});
+		check("and #>$ffffff,a", CCR_N, true, [&]()
+		{
+			dsp.setALU(false, TReg56(static_cast<TReg56::MyType>(0x00ffffff000000)));
+		});
+		check("and #>$ffffff,a", CCR_V, false, [&]()
+		{
+			dsp.setALU(false, TReg56(static_cast<TReg56::MyType>(0x00ffffff000000)));
+		});
+	}
+
 	void UnitTests::or_xxxx()
 	{
 		runTest([&]()
@@ -8203,6 +8272,70 @@ namespace dsp56k
 		}, [&]()
 		{
 			verify(dsp.memReadPeriph(MemArea_X, 0xffffc5, Bset_pp) == 0x000020);
+		});
+	}
+
+	void UnitTests::btstCcrClassification()
+	{
+		const auto check = [&](const char* _asmText, const Instruction _expectedInstruction, const bool _expectedCarry, const std::function<void()>& _prepare)
+		{
+			const auto assembled = assembler.assemble(_asmText);
+			if(!assembled.success())
+				throw std::string("Assembly failed for: ") + _asmText;
+
+			{
+				const Opcodes opcodes;
+				Instruction instA = Invalid;
+				Instruction instB = Invalid;
+				opcodes.getInstructionTypes(assembled.word[0], instA, instB);
+				verify(instA == _expectedInstruction);
+			}
+
+			runTest([&]()
+			{
+				_prepare();
+
+				if(_expectedCarry)
+					dsp.sr_clear(CCR_C);
+				else
+					dsp.sr_set(CCR_C);
+
+				emit(_asmText);
+			}, [&]()
+			{
+				verify((dsp.sr_test(CCR_C) != 0) == _expectedCarry);
+			});
+
+			verify(classifiesCcrWrite(assembled.word[0]));
+		};
+
+		check("btst #$3,x:(r0)", Btst_ea, true, [&]()
+		{
+			dsp.regs().r[0].var = 2;
+			dsp.regs().n[0].var = 0;
+			dsp.set_m(0, 0xffffff);
+			dsp.memory().set(MemArea_X, 2, 0x000008);
+		});
+
+		check("btst #$3,x:<$2", Btst_aa, true, [&]()
+		{
+			dsp.memory().set(MemArea_X, 2, 0x000008);
+		});
+
+		check(("btst #$3,x:<<" + testPeriphAddrStr()).c_str(), Btst_pp, true, [&]()
+		{
+			peripheralsX.write(g_testPeriphAddr, 0x000008);
+		});
+
+		// This address has no modeled register on the 56362/56367; reads return the written value.
+		check("btst #$3,x:<<$ffffbe", Btst_qq, true, [&]()
+		{
+			dsp.getPeriph(0)->write(0xffffbe, 0x000008);
+		});
+
+		check("btst #$0,a1", Btst_D, true, [&]()
+		{
+			dsp.setALU(false, TReg56(static_cast<TReg56::MyType>(0x00ffffff000000)));
 		});
 	}
 
