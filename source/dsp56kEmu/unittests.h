@@ -94,6 +94,7 @@ namespace  dsp56k
 		void dmaPendingRequestAtArm();
 		void essiDmaPendingRequestAtArm();
 		void essiReceiveLastSlotInterrupt();
+		void essiPortGpio();
 		void cmpu();
 		void mpyri();
 		void merge();

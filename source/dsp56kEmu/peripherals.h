@@ -187,6 +187,11 @@ namespace dsp56k
 		HDI08& getHI08()				{ return m_hi08; }
 		const Timers& getTimers() const	{ return m_timers; }
 
+		// GPIO on the pins of ESSI0 (Port C) and ESSI1 (Port D): a pin is GPIO while its bit in PCRC/PCRD is clear, an
+		// output if its bit in PRRC/PRRD is set. The board drives the input pins with hostWrite
+		Gpio& getPortC()				{ return m_portC; }
+		Gpio& getPortD()				{ return m_portD; }
+
 		void setSymbols(Disassembler& _disasm) const override;
 
 		void terminate() override;
@@ -200,6 +205,8 @@ namespace dsp56k
 		Essi m_essi1;
 		HDI08 m_hi08;
 		Timers m_timers;
+		Gpio m_portC;
+		Gpio m_portD;
 	};
 
 	class Peripherals56367;

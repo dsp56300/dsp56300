@@ -245,6 +245,7 @@ namespace dsp56k
 		dmaPendingRequestAtArm();
 		essiDmaPendingRequestAtArm();
 		essiReceiveLastSlotInterrupt();
+		essiPortGpio();
 		hostQueueDataWaitsForHostFlags();
 		hostQueueHostCommands();
 		hostStatusRegisterReadOnly();
@@ -2934,6 +2935,32 @@ namespace dsp56k
 		verify(!dsp303.hasPendingInterrupt(Vba_ESSI1receivelastslot));
 		essi.execRX();												// slot 1, the last one
 		verify(dsp303.hasPendingInterrupt(Vba_ESSI1receivelastslot));
+	}
+
+	/*	The ESSI pins that PCRC/PCRD leave as GPIO: an input reads what the board drives, an output what the DSP wrote.
+		PDRC read back what was written to it, inputs included
+	*/
+	void UnitTests::essiPortGpio()
+	{
+		Peripherals56303 periph;
+		PeripheralsNop periphNop;
+		Memory mem303(g_defaultMemoryValidator, 0x10000);
+		DSP dsp303(mem303, &periph, &periphNop);
+
+		auto pdrc = [&] { return periph.read(Essi::ESSI_PDRC, Nop); };
+
+		periph.write(Essi::ESSI_PCRC, 0x38);		// SC00-SC02 GPIO, the others ESSI
+		periph.write(Essi::ESSI_PRRC, 0x01);		// SC00 output, SC01 and SC02 inputs
+		periph.write(Essi::ESSI_PDRC, 0x3f);
+		verify(pdrc() == 0x01);
+
+		periph.getPortC().hostWrite(0x04);			// the board drives SC02 high
+		verify(pdrc() == 0x05);
+
+		periph.write(Essi::ESSI_PDRC, 0);
+		verify(pdrc() == 0x04);
+		verify(periph.read(Essi::ESSI_PCRC, Nop) == 0x38);
+		verify(periph.read(Essi::ESSI_PDRD, Nop) == 0);
 	}
 
 	/*	A masked interrupt stays pending while the peripherals keep running. The core used to stop them until the mask

@@ -157,6 +157,10 @@ namespace dsp56k
 		m_essiClock.setExternalClockFrequency(4000000);			// 4 MHz
 
 		m_mem[XIO_IDR - XIO_Reserved_High_First] = 0x0005303;	// rev 5 derivative number 303
+
+		// reset clears PCRC/PCRD: all pins are GPIO inputs
+		m_portC.setControl(0x3f);
+		m_portD.setControl(0x3f);
 	}
 
 	TWord Peripherals56303::read(TWord _addr, Instruction _inst)
@@ -195,6 +199,9 @@ namespace dsp56k
 		case Essi::ESSI1_TSMB:		return m_essi1.readTSMB();
 		case Essi::ESSI1_RSMA:		return m_essi1.readRSMA();
 		case Essi::ESSI1_RSMB:		return m_essi1.readRSMB();
+
+		case Essi::ESSI_PDRC:		return m_portC.dspRead();
+		case Essi::ESSI_PDRD:		return m_portD.dspRead();
 
 		case XIO_PCTL:				return m_essiClock.getPCTL();
 
@@ -305,6 +312,13 @@ namespace dsp56k
 		case Essi::ESSI1_RSMA:		m_essi1.writeRSMA(_val);				return;
 		case Essi::ESSI1_RSMB:		m_essi1.writeRSMB(_val);				return;
 
+		case Essi::ESSI_PCRC:		m_portC.setControl(~_val & 0x3f);		break;
+		case Essi::ESSI_PRRC:		m_portC.setDirection(_val & 0x3f);		break;
+		case Essi::ESSI_PDRC:		m_portC.dspWrite(_val & 0x3f);			return;
+		case Essi::ESSI_PCRD:		m_portD.setControl(~_val & 0x3f);		break;
+		case Essi::ESSI_PRRD:		m_portD.setDirection(_val & 0x3f);		break;
+		case Essi::ESSI_PDRD:		m_portD.dspWrite(_val & 0x3f);			return;
+
 		case XIO_PCTL:				m_essiClock.setPCTL(_val);				return;
 
 		case Timers::M_TCSR0:		m_timers.writeTCSR	(0, _val);	return;		// TIMER0 Control/Status Register
@@ -367,9 +381,11 @@ namespace dsp56k
 
 //		case XIO_DSTR: m_dma.setDSTR(_val); return;		// DMA Status Register is read only
 		default:
-//			LOG( "Periph write @ " << std::hex << _addr );
-			m_mem[_addr - XIO_Reserved_High_First] = _val;
+			break;
 		}
+
+//		LOG( "Periph write @ " << std::hex << _addr );
+		m_mem[_addr - XIO_Reserved_High_First] = _val;
 	}
 
 	void Peripherals56303::updateInterruptLevels()
