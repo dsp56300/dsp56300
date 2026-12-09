@@ -844,7 +844,12 @@ namespace dsp56k
 		{
 			auto emitAluOp = [&]
 			{
+				const auto writtenBackup = m_ccrWritten;
 				emit(oiAlu->getInstruction(), op);
+				if constexpr(BackupCCR)
+					m_ccrWritten = writtenBackup;
+				else
+					m_ccrRead |= m_ccrWritten;	// conditional writes preserve the previous CCR when the condition is false
 			};
 
 			if constexpr(BackupCCR)

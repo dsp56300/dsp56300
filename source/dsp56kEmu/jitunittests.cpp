@@ -1481,10 +1481,33 @@ namespace dsp56k
 	}
 
 	/*	BSET and BTST write C only. TMI in the second iteration needs N from the previous ADD,
-		even when the first instruction of the loop is classified as a CCR write.
+		even when the first instruction of the loop is classified as a CCR write. IFcc discards
+		its CCR writes, and IFcc.U preserves the previous CCR when the condition is false.
 	*/
 	void JitUnittests::doLoopPartialCcrWrite()
 	{
+		for(const bool update : {false, true})
+		{
+			dsp.resetHW();
+			dsp.regs().r[0].var = 0;
+			dsp.regs().x.var = 0x123456000000;
+			dsp.regs().y.var = 0xffffff;
+			dsp.setALU(false, TReg56(0));
+			dsp.setALU(true, TReg56(0));
+			dsp.setSR(0);
+
+			const TWord pc = update ? 0x3440 : 0x3400;
+			auto end = emitToMemory(update ? "add x0,a ifcs.u" : "add x0,a ifcs", pc + 2);
+			end = emitToMemory("tmi x1,b", end);
+			end = emitToMemory("add y0,a", end);
+			emitToMemory(0x060280, end - 1, pc);		// do #2, last instruction at end - 1
+			emitToMemory(0x0af080, end, end);
+			dsp.setPC(pc);
+			execUntil(end);
+			verify(dsp.aluB().var == 0x00123456000000);
+			verifyLoopRetired(0);
+		}
+
 		for(const bool bitSet : {true, false})
 		{
 			dsp.resetHW();
