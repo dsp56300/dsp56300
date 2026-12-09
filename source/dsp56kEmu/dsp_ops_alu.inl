@@ -89,7 +89,6 @@ namespace dsp56k
 		sr_toggle(CCR_V, overflow);
 		sr_l_update_by_v();
 
-//		sr_s_update();
 //		sr_e_update(d);
 //		sr_u_update(d);
 //		sr_n_update(d);
@@ -441,7 +440,6 @@ namespace dsp56k
 
 		sr_l_update_by_v();
 
-//		sr_s_update();
 //		sr_e_update(d);
 //		sr_u_update(d);
 //		sr_n_update(d);

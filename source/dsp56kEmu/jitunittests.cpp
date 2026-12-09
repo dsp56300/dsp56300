@@ -73,6 +73,7 @@ namespace dsp56k
 		receivePollAfterClockRestart();
 		receivePollBtstBranchAfterClockRestart();
 		doLoopExitOnPendingInterrupt();
+		transferScalingFlagDynamic();
 	}
 
 	JitUnittests::~JitUnittests()
@@ -368,7 +369,7 @@ namespace dsp56k
 
 			block->asm_().mov(r, asmjit::Imm(aluTestValue(m_checks[i])));
 			block->asm_().clr(block->regs().getSR(JitDspRegs::Write));
-			ops->ccr_s_update(r);
+			ops->transferScalingFlag(r);
 			block->mem().mov(m_checks[i], block->regs().getSR(JitDspRegs::Read));
 		}
 	}
@@ -1477,6 +1478,43 @@ namespace dsp56k
 		verify(taken->first == 0x3344);
 
 		dsp.getJit().setConfig(oldConfig);
+	}
+
+	/*	No known DSP mode: read S0 and S1 at run time, including a sticky S and a limited transfer.
+	*/
+	void JitUnittests::transferScalingFlagDynamic()
+	{
+		const auto sr = dsp.regs().sr.var;
+		struct Case
+		{
+			TWord sr;
+			uint64_t a;
+			bool set;
+		};
+		const Case cases[] =
+		{
+			{0x300, 0x00555444000000, true},
+			{0x700, 0x00400000000000, true},
+			{0xb00, 0x00200000000000, true},
+			{0x700, 0x00200000000000, false},
+			{0xb00, 0x00400000000000, false},
+			{0x380, 0, true},
+			{0x300, 0x01400000000000, true},
+		};
+		for(const auto& c : cases)
+		{
+			dsp.setSR(c.sr);
+			runTest([&]()
+			{
+				const RegGP temp(*block);
+				block->asm_().mov(temp, asmjit::Imm(aluTestValue(c.a)));
+				ops->transferScalingFlag(temp);
+			}, [&]()
+			{
+				verify(bool(dsp.getSR().var & CCR_S) == c.set);
+			});
+		}
+		dsp.setSR(sr);
 	}
 
 	void JitUnittests::emit(const TWord _opA, TWord _opB, TWord _pc)

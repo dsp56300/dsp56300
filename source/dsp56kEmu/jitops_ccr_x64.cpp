@@ -303,59 +303,6 @@ namespace dsp56k
 		copyBitToCCR(_alu, 23, CCRB_N);
 	}
 
-	void JitOps::ccr_s_update(const JitReg64& _alu)
-	{
-		const auto exit = m_asm.newLabel();
-
-		m_asm.bitTest(m_dspRegs.getSR(JitDspRegs::Read), CCRB_S);
-		m_asm.jnz(exit);
-
-		const auto* mode = m_block.getMode();
-
-		if(mode)
-		{
-			uint32_t bit = 46 + g_aluBitOffset + (mode->testSR(SRB_S1) ? 1 : 0) - (mode->testSR(SRB_S0) ? 1 : 0);
-
-			const RegGP bit46(m_block);
-			m_asm.copyBitToReg(bit46, _alu, bit);
-
-			const RegGP temp(m_block);
-			m_asm.copyBitToReg(temp, _alu, bit - 1);
-
-			m_asm.xor_(temp, bit46.get());
-
-			ccr_update(temp, CCRB_S);
-		}
-		else
-		{
-			const RegGP bit(m_block);
-			m_asm.mov(bit, asmjit::Imm(46 + g_aluBitOffset));
-
-			{
-				const RegGP s0s1(m_block);
-				m_asm.clr(s0s1);
-				sr_getBitValue(s0s1, SRB_S1);
-				m_asm.add(bit, s0s1.get());
-
-				sr_getBitValue(s0s1, SRB_S0);
-				m_asm.sub(bit, s0s1.get());
-			}
-
-			const RegGP bit46(m_block);
-			m_asm.bt(_alu, bit.get());
-			m_asm.setc(bit46.get().r8());
-
-			m_asm.dec(bit);
-			m_asm.bt(_alu, bit.get());
-			m_asm.setc(bit.get().r8());
-			m_asm.xor_(bit, bit46.get());
-
-			ccr_update(bit, CCRB_S);
-		}
-
-		m_asm.bind(exit);
-	}
-
 	void JitOps::ccr_vl_update(const asmjit::x86::CondCode _cc)
 	{
 		// Materialise the condition BEFORE clearing V. ccr_clear emits an AND on SR, and AND writes

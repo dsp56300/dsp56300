@@ -479,12 +479,55 @@ namespace dsp56k
 
 	void JitOps::transferAluTo24(DspValue& _dst, const TWord _alu)
 	{
+		transferScalingFlag(r64(m_dspRegs.getALU(_alu)));
 		if (!_dst.isRegValid())
 			_dst.temp(DspValue::Temp24);
 		if(isSixteenBitArithmetic())
 			transferSaturation16(r64(_dst.get()), r64(m_dspRegs.getALU(_alu)));
 		else
 			transferSaturation24(r64(_dst.get()), r64(m_dspRegs.getALU(_alu)));
+	}
+
+	void JitOps::transferScalingFlag(const JitReg64& _src)
+	{
+		updateDirtyCCR(CCR_S);
+		const RegGP value(m_block);
+		m_asm.mov(r64(value), _src);
+		const auto* mode = m_block.getMode();
+		if(mode)
+		{
+			const int offset = (mode->testSR(SRB_S0) ? 1 : 0) - (mode->testSR(SRB_S1) ? 1 : 0);
+			m_asm.shr(r64(value), asmjit::Imm(45 + g_aluBitOffset + offset));
+		}
+		else
+		{
+			const ShiftReg shift(m_block);
+			sr_getBitValue(shift, SRB_S1);
+#ifdef HAVE_ARM64
+			m_asm.shl(r64(value), shift.get());
+#else
+			m_asm.shl(r64(value), shift.get().r8());
+#endif
+			sr_getBitValue(shift, SRB_S0);
+#ifdef HAVE_ARM64
+			m_asm.shr(r64(value), shift.get());
+#else
+			m_asm.shr(r64(value), shift.get().r8());
+#endif
+			m_asm.shr(r64(value), asmjit::Imm(45 + g_aluBitOffset));
+		}
+		// Parity of the two bits is their XOR.
+#ifdef HAVE_ARM64
+		m_asm.eor(r64(value), r64(value), r64(value), asmjit::arm::lsr(1));
+		m_asm.and_(r32(value), asmjit::Imm(1));
+#else
+		m_asm.test(r32(value), asmjit::Imm(3));
+		m_asm.setpo(value.get().r8());
+		m_asm.movzx(r32(value), value.get().r8());
+#endif
+		m_asm.shl(r32(value), asmjit::Imm(CCRB_S));
+		ccr_clearDirty(CCR_S);
+		m_asm.or_(r32(m_dspRegs.getSR(JitDspRegs::ReadWrite)), r32(value));
 	}
 
 	bool JitOps::isSixteenBitArithmetic() const

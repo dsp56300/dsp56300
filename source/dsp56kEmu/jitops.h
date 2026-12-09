@@ -484,6 +484,7 @@ namespace dsp56k
 		void incSP() const;
 
 		void transferAluTo24(DspValue& _dst, TWord _alu);
+		void transferScalingFlag(const JitReg64& _src);
 		void transfer24ToAlu(TWord _alu, const DspValue& _src, bool _sourceIs8Bit = false) const;
 		void transferSaturation24(const JitReg64& _dst, const JitReg64& _src);
 		void transferSaturation48(const JitReg64& _dst, const JitReg64& _src);
@@ -538,7 +539,6 @@ namespace dsp56k
 		void ccr_n_update_by55(const JitReg64& _alu);
 		void ccr_n_update_by47(const JitReg64& _alu);
 		void ccr_n_update_by23(const JitReg64& _alu);
-		void ccr_s_update(const JitReg64& _alu);
 		void ccr_l_update_by_v();
 
 		// V is overwritten while L is a sticky OR of V, so where both are written together they can be

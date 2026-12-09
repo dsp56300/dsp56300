@@ -265,6 +265,7 @@ namespace dsp56k
 
 		// multi-instruction tests
 		multiInstructionTests();
+		transferScalingFlag();
 	}
 
 	void UnitTests::peripheralDeadline()
@@ -11151,4 +11152,92 @@ namespace dsp56k
 		if(!failures.empty())
 			throw std::string("ccrGroundTruth mismatches:") + failures;
 	}
+
+	/*	FM table 5-3, page 5-15: S compares bits 46/45, 47/46 (down), or 45/44 (up).
+		The bit is sticky and is computed before limiting (sim56300).
+	*/
+	void UnitTests::transferScalingFlag()
+	{
+		// An ordinary read with a parallel immediate move.
+		runTest([&]()
+		{
+			dsp.setSR(0xc00300);
+			emit("clr a");
+			emit("move #>$555444,x1");
+			emit("move x1,a1");
+			emit("move a,x1 #>$123321,y0");
+		}, [&]()
+		{
+			verify(dsp.getSR().var == 0xc00394);
+		});
+		// Boundaries for ordinary and parallel transfers.
+		struct Boundary
+		{
+			uint64_t a;
+			TWord sr;
+			TWord x0;
+			bool parallel;
+		};
+		const Boundary boundaries[] =
+		{
+			{0x01400000000000, 0x0000c0, 0x7fffff, false},
+			{0x003fffff000000, 0x000080, 0x3fffff, false},
+			{0x003fffff000000, 0x000090, 0x3fffff, true},
+			{0x00400000000000, 0x000080, 0x400000, false},
+			{0x00400000000000, 0x000080, 0x400000, true},
+			{0x00400001000000, 0x000080, 0x400001, false},
+			{0x00400001000000, 0x000080, 0x400001, true},
+			{0x007fffff000000, 0x000000, 0x7fffff, false},
+			{0x007fffff000000, 0x000000, 0x7fffff, true},
+			{0xffc00000000000, 0x000080, 0xc00000, false},
+			{0xffc00000000000, 0x000080, 0xc00000, true},
+			{0xffbfffff000000, 0x000080, 0xbfffff, false},
+			{0xffbfffff000000, 0x000080, 0xbfffff, true},
+			{0xff800000000000, 0x000000, 0x800000, false},
+			{0xff800000000000, 0x000020, 0x800000, true},
+		};
+		for(const auto& c : boundaries)
+			runTest([&]()
+			{
+				dsp.setSR(0);
+				dsp.setALU(false, TReg56(static_cast<TReg56::MyType>(c.a)));
+				emit(c.parallel ? "abs a a,x0" : "move a,x0");
+			}, [&]()
+			{
+				verify(dsp.getSR().var == c.sr);
+				verify(dsp.x0().var == c.x0);
+			});
+		// Scaling changes the pair of bits used for S.
+		struct Case
+		{
+			TWord sr;
+			uint64_t a;
+			bool set;
+		};
+		const Case cases[] =
+		{
+			{0x300, 0x00555444000000, true},
+			{0x300, 0x007fffff000000, false},
+			{0x300, 0xffc00000000000, true},
+			{0x380, 0, true}, // sticky across a non-growing read
+			{0x700, 0x00200000000000, false},
+			{0xb00, 0x00400000000000, false},
+			{0x700, 0x00400000000000, true},
+			{0xb00, 0x00200000000000, true},
+		};
+		for(const auto& c : cases)
+			for(const bool sourceB : {false, true})
+				for(const bool parallel : {false, true})
+					runTest([&]()
+					{
+						dsp.setSR(c.sr);
+						dsp.setALU(sourceB, TReg56(static_cast<TReg56::MyType>(c.a)));
+						emit(sourceB ? (parallel ? "abs b b,x0" : "move b,x0")
+							: (parallel ? "abs a a,x0" : "move a,x0"));
+					}, [&]()
+					{
+						verify(bool(dsp.getSR().var & CCR_S) == c.set);
+					});
+	}
+
 }
