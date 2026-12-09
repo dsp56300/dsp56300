@@ -192,6 +192,8 @@ namespace dsp56k
 		void terminate() override;
 
 	private:
+		void updateInterruptLevels();
+
 		Dma m_dma;
 		EssiClock m_essiClock;
 		Essi m_essi0;
@@ -256,6 +258,8 @@ namespace dsp56k
 		void setExecCallback(ExecCallback&& _cb) { m_execCallback = std::move(_cb); }
 
 	private:
+		void updateInterruptLevels();
+
 		ExecCallback m_execCallback;
 		Dma m_dma;
 		EsaiClock m_esaiClock;

@@ -250,6 +250,7 @@ namespace dsp56k
 		movepPeripheralEa();
 		shiTransmitEmptyAfterReset();
 		maskedInterruptKeepsPeripheralsRunning();
+		interruptPriorityLevels();
 		externalInterruptsWaitForRoom();
 		esaiClockBacklogWaitsForRequest();
 
@@ -421,6 +422,7 @@ namespace dsp56k
 		const auto clockEnabled = clock.isEnabled();
 
 		dsp.resetHW();
+		enablePeripheralInterrupts();
 		clock.setEnabled(false);	// switching the sections on must not synthesize a slot, the test clocks them itself
 
 		esai.writeTransmitClockControlRegister(1 << Esai::M_TDC0);		// two slots per frame
@@ -631,6 +633,7 @@ namespace dsp56k
 		const auto clockEnabled = clock.isEnabled();
 
 		dsp.resetHW();
+		enablePeripheralInterrupts();
 		clock.setEnabled(false);	// the test clocks the receiver itself
 
 		esai.writeReceiveClockControlRegister(1 << Esai::M_RDC0);		// two slots per frame
@@ -689,6 +692,7 @@ namespace dsp56k
 		auto& shi = peripheralsX.getSHI();
 
 		dsp.resetHW();
+		enablePeripheralInterrupts();
 
 		verify(shi.read(SHI::HCSR) & (1 << SHI::HCSR_HTDE));
 		verify(!dsp.hasPendingInterrupt(Vba_SHI_Transmit_Data));
@@ -2736,6 +2740,7 @@ namespace dsp56k
 		const auto clockEnabled = clock.isEnabled();
 
 		dsp.resetHW();
+		enablePeripheralInterrupts();
 		clock.setEnabled(false);	// the test clocks the receiver itself
 
 		esai.writeReceiveClockControlRegister(1 << Esai::M_RDC0);		// two slots per frame
@@ -2847,6 +2852,61 @@ namespace dsp56k
 		verify(!rdf());
 	}
 
+	/*	A source whose level field in IPRC/IPRP is 0 is disabled, and the mask in SR compares with the level the program
+		gave the source. All sources were at level 2: a program that left a source disabled but enabled its interrupt in
+		the peripheral ended up in a vector that it never set up
+	*/
+	void UnitTests::interruptPriorityLevels()
+	{
+		dsp.resetHW();
+		dsp.setALU(false, TReg56(static_cast<TReg56::MyType>(0)));
+
+		emitToMemory("inc a", Vba_DMAchannel2);
+		emitToMemory("nop", Vba_DMAchannel2 + 1);
+
+		constexpr TWord loop = 0x100;
+		emitToMemory("nop", loop);
+		emitToMemory(0x0af080, loop, loop + 1);			// jmp >loop
+		dsp.setPC(loop);
+
+		auto run = [&] { for(int i=0; i<8; ++i) execStep(); };
+
+		dsp.sr_clear(static_cast<CCRMask>(SR_I0 | SR_I1));
+
+		// D2L = 0 after reset: the request is ignored
+		verify(!dsp.injectInterrupt(Vba_DMAchannel2));
+		verify(!dsp.hasPendingInterrupts());
+
+		// D2L = 1 is level 0, taken while nothing is masked
+		dsp.iprc(1 << 16);
+		verify(dsp.injectInterrupt(Vba_DMAchannel2));
+		run();
+		verify(dsp.aluA().var == 1);
+
+		// I1:I0 = 1 masks level 0, it waits until D2L = 2 gives it level 1
+		dsp.sr_set(SR_I0);
+		dsp.injectInterrupt(Vba_DMAchannel2);
+		run();
+		verify(dsp.aluA().var == 1);
+		verify(dsp.hasPendingInterrupt(Vba_DMAchannel2));
+
+		dsp.iprc(2 << 16);
+		run();
+		verify(dsp.aluA().var == 2);
+
+		// a waiting request whose source gets disabled is dropped
+		dsp.sr_set(SR_I1);
+		dsp.injectInterrupt(Vba_DMAchannel2);
+		verify(dsp.hasPendingInterrupt(Vba_DMAchannel2));
+		dsp.iprc(0);
+		dsp.sr_clear(static_cast<CCRMask>(SR_I0 | SR_I1));
+		run();
+		verify(!dsp.hasPendingInterrupts());
+		verify(dsp.aluA().var == 2);
+
+		dsp.resetHW();
+	}
+
 	/*	A masked interrupt stays pending while the peripherals keep running. The core used to stop them until the mask
 		dropped, so firmware that masks interrupts and then waits for a peripheral flag hung. A source that raises its
 		request again while it waits has one pending flag on the chip, so it is serviced once
@@ -2854,6 +2914,7 @@ namespace dsp56k
 	void UnitTests::maskedInterruptKeepsPeripheralsRunning()
 	{
 		dsp.resetHW();									// I1:I0 = 3 after reset, peripheral interrupts are masked
+		enablePeripheralInterrupts();
 		dsp.setALU(false, TReg56(static_cast<TReg56::MyType>(0)));
 
 		emitToMemory("inc a", Vba_Host_Receive_Data_Full);
@@ -2947,6 +3008,7 @@ namespace dsp56k
 		const auto oldCycles = clock.getCyclesPerSample();
 
 		dsp.resetHW();									// I1:I0 = 3 after reset, peripheral interrupts are masked
+		enablePeripheralInterrupts();
 		verify(!dsp.hasPendingInterrupts());
 
 		emitToMemory("nop", Vba_ESAI_Transmit_Data);
@@ -8736,6 +8798,13 @@ namespace dsp56k
 		verify(dsp.aluA().var == 0x00000003000000);
 	}
 
+	// A program gives a peripheral a level in IPRC/IPRP before it can interrupt, a reset leaves them disabled. Level 2 for all
+	void UnitTests::enablePeripheralInterrupts()
+	{
+		dsp.iprc(0xfff000);		// DMA channels 0-5
+		dsp.iprp(0x000fff);		// ESAI, SHI, HDI08, DAX, timers, ESAI_1
+	}
+
 	void UnitTests::enableDynamicFastInterrupts(const bool _enable)
 	{
 		// a device that also runs ordinary code in the interrupt vector region has to say so, or
@@ -10175,6 +10244,7 @@ namespace dsp56k
 		};
 
 		// fast interrupts count them: compares in r7, overflows in r6
+		enablePeripheralInterrupts();
 		emitToMemory("move (r7)+", Vba_TIMER2_Compare);
 		emitToMemory("nop", Vba_TIMER2_Compare + 1);
 		emitToMemory("move (r6)+", Vba_TIMER2_Overflow);
@@ -10235,6 +10305,7 @@ namespace dsp56k
 		};
 
 		// fast interrupts count them: compares in r7, overflows in r6
+		enablePeripheralInterrupts();
 		emitToMemory("move (r7)+", Vba_TIMER2_Compare);
 		emitToMemory("nop", Vba_TIMER2_Compare + 1);
 		emitToMemory("move (r6)+", Vba_TIMER2_Overflow);

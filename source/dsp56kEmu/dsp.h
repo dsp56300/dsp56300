@@ -1,10 +1,12 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 
 #include "disasm.h"
 #include "dspconfig.h"
 #include "dspregs.h"
+#include "interrupts.h"
 #include "registers.h"
 #include "memory.h"
 #include "utils.h"
@@ -122,6 +124,10 @@ namespace dsp56k
 		RingBuffer<TWord, 32, false>				m_pendingExternalInterrupts;
 
 		std::vector<std::function<void()>>			m_customInterrupts;
+
+		// Interrupt priority level of each vector, index = vector / 2: 3 is not maskable, -1 is a disabled source. The
+		// peripherals set the levels of the sources they raise from IPRC and IPRP, every other vector stays at 2
+		std::array<int8_t, Vba_End / 2>				m_interruptLevels;
 
 		Opcodes							m_opcodes;
 
@@ -291,6 +297,11 @@ namespace dsp56k
 		bool			injectInterrupt					(uint32_t _interruptVectorAddress);
 		bool			injectInterruptImmediate		(uint32_t _interruptVectorAddress);
 		bool			isInterruptMasked				(const TWord _vba) const;
+
+		// The priority level of a source: 0 to 2 for a level field of 1 to 3 in IPRC or IPRP, -1 for a field of 0, which
+		// disables the source, the DSP ignores its requests (DSP56300FM table 2-4). Set by the peripherals on IPR writes
+		void			setInterruptLevel				(const TWord _vba, const int8_t _level)	{ m_interruptLevels[_vba >> 1] = _level; }
+		int8_t			getInterruptLevel				(const TWord _vba) const					{ return m_interruptLevels[_vba >> 1]; }
 
 		// true if _pc lies in the 256 word interrupt vector table, which starts at VBA[23:8]. The JIT asks this when it
 		// compiles a block, so code compiled before the program moves the table keeps the old answer

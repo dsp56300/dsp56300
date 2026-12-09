@@ -106,6 +106,23 @@ namespace dsp56k
 				}
 			}
 		}
+
+		// The two bit level field of a source in IPRC/IPRP at _bit: 0 disables it, 1 to 3 give it level 0 to 2
+		void setInterruptLevel(DSP& _dsp, const TWord _ipr, const uint32_t _bit, const std::initializer_list<TWord> _vectors)
+		{
+			const auto level = static_cast<int8_t>(static_cast<int>((_ipr >> _bit) & 3) - 1);
+
+			for (const auto v : _vectors)
+				_dsp.setInterruptLevel(v, level);
+		}
+
+		// IPRC is the same on every derivative. Only the DMA channels: the IRQ lines and host commands come from the board,
+		// they keep level 2
+		void setDmaInterruptLevels(DSP& _dsp, const TWord _iprc)
+		{
+			for (TWord i = 0; i < 6; ++i)
+				setInterruptLevel(_dsp, _iprc, 12 + (i << 1), {Vba_DMAchannel0 + (i << 1)});
+		}
 	}
 
 	void IPeripherals::setDelayCycles(const uint32_t _delayCycles) noexcept
@@ -342,11 +359,33 @@ namespace dsp56k
 		case XIO_DOR1: m_dma.setDOR(1, _val); return;	// DMA Offset Register 1
 		case XIO_DOR0: m_dma.setDOR(0, _val); return;	// DMA Offset Register 0
 
+		case XIO_IPRC:
+		case XIO_IPRP:
+			m_mem[_addr - XIO_Reserved_High_First] = _val;
+			updateInterruptLevels();
+			return;
+
 //		case XIO_DSTR: m_dma.setDSTR(_val); return;		// DMA Status Register is read only
 		default:
 //			LOG( "Periph write @ " << std::hex << _addr );
 			m_mem[_addr - XIO_Reserved_High_First] = _val;
 		}
+	}
+
+	void Peripherals56303::updateInterruptLevels()
+	{
+		auto& dsp = getDSP();
+		const auto iprp = m_mem[XIO_IPRP - XIO_Reserved_High_First];
+
+		setDmaInterruptLevels(dsp, m_mem[XIO_IPRC - XIO_Reserved_High_First]);
+
+		setInterruptLevel(dsp, iprp, 0, {Vba_HostReceiveDataFull, Vba_HostTransmitDataEmpty});	// HPL
+		setInterruptLevel(dsp, iprp, 2, {Vba_ESSI0receivedata, Vba_ESSI0receivedatawithexceptionstatus, Vba_ESSI0receivelastslot,
+			Vba_ESSI0transmitdata, Vba_ESSI0transmitdatawithexceptionstatus, Vba_ESSI0transmitlastslot});		// S0L
+		setInterruptLevel(dsp, iprp, 4, {Vba_ESSI1receivedata, Vba_ESSI1receivedatawithexceptionstatus, Vba_ESSI1receivelastslot,
+			Vba_ESSI1transmitdata, Vba_ESSI1transmitdatawithexceptionstatus, Vba_ESSI1transmitlastslot});		// S1L
+		setInterruptLevel(dsp, iprp, 8, {Vba_TIMER0compare, Vba_TIMER0overflow, Vba_TIMER1compare, Vba_TIMER1overflow,
+			Vba_TIMER2compare, Vba_TIMER2overflow});															// TOL
 	}
 
 	uint32_t Peripherals56303::exec() noexcept
@@ -695,6 +734,12 @@ namespace dsp56k
 
 //		case XIO_DSTR: m_dma.setDSTR(_val); return;		// DMA Status Register is read only
 
+		case XIO_IPRC:
+		case XIO_IPRP:
+			m_mem[_addr - XIO_Reserved_High_First] = _val;
+			updateInterruptLevels();
+			return;
+
 		default:
 			break;
 		}
@@ -703,6 +748,31 @@ namespace dsp56k
 //			LOG( "Periph write @ " << std::hex << _addr << ": 0x" << HEX(_val));
 		}
 		m_mem[_addr - XIO_Reserved_High_First] = _val;
+	}
+
+	void Peripherals56362::updateInterruptLevels()
+	{
+		auto& dsp = getDSP();
+		const auto iprp = m_mem[XIO_IPRP - XIO_Reserved_High_First];
+
+		setDmaInterruptLevels(dsp, m_mem[XIO_IPRC - XIO_Reserved_High_First]);
+
+		setInterruptLevel(dsp, iprp, 0, {Vba_ESAI_Receive_Data, Vba_ESAI_Receive_Even_Data, Vba_ESAI_Receive_Data_With_Exception_Status,
+			Vba_ESAI_Receive_Last_Slot, Vba_ESAI_Transmit_Data, Vba_ESAI_Transmit_Even_Data,
+			Vba_ESAI_Transmit_Data_with_Exception_Status, Vba_ESAI_Transmit_Last_Slot});						// ESL
+		setInterruptLevel(dsp, iprp, 2, {Vba_SHI_Transmit_Data, Vba_SHI_Transmit_Underrun_Error, Vba_SHI_Receive_FIFO_Not_Empty,
+			Vba_SHI_Receive_FIFO_Full, Vba_SHI_Receive_Overrun_Error, Vba_SHI_Bus_Error});							// SHL
+		setInterruptLevel(dsp, iprp, 4, {Vba_Host_Receive_Data_Full, Vba_Host_Transmit_Data_Empty});				// HDL
+		setInterruptLevel(dsp, iprp, 6, {Vba_DAX_Underrun_Error, Vba_DAX_Block_Transferred, Vba_DAX_Audio_Data_Empty});	// DAL
+		setInterruptLevel(dsp, iprp, 8, {Vba_TIMER0_Compare, Vba_TIMER0_Overflow, Vba_TIMER1_Compare, Vba_TIMER1_Overflow,
+			Vba_TIMER2_Compare, Vba_TIMER2_Overflow});																// TAL
+
+		if(m_peripherals56367)
+		{
+			setInterruptLevel(dsp, iprp, 10, {Vba_ESAI_1_Receive_Data, Vba_ESAI_1_Receive_Even_Data,
+				Vba_ESAI_1_Receive_Data_With_Exception_Status, Vba_ESAI_1_Receive_Last_Slot, Vba_ESAI_1_Transmit_Data,
+				Vba_ESAI_1_Transmit_Even_Data, Vba_ESAI_1_Transmit_Data_with_Exception_Status, Vba_ESAI_1_Transmit_Last_Slot});	// ES1L
+		}
 	}
 
 	uint32_t Peripherals56362::exec() noexcept

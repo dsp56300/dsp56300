@@ -214,6 +214,7 @@ namespace  dsp56k
 		void do_callToLoopEndPlusOne();
 		void do_loopTailOutsideItsLoop();
 		void enableDynamicFastInterrupts(bool _enable);
+		void enablePeripheralInterrupts();
 		void callAtVectorAddress();
 		void callAfterRepAtVectorAddress();
 		void repAtVolatileAddress();
@@ -258,6 +259,7 @@ namespace  dsp56k
 		void movepPeripheralEa();
 		void shiTransmitEmptyAfterReset();
 		void maskedInterruptKeepsPeripheralsRunning();
+		void interruptPriorityLevels();
 		void externalInterruptsWaitForRoom();
 		void esaiClockBacklogWaitsForRequest();
 		void writeRegAndJitMode();

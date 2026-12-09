@@ -89,6 +89,9 @@ namespace dsp56k
 	{
 		assert(_pX != _pY && "cannot use the same peripherals twice");
 
+		for(TWord v = 0; v < Vba_End; v += 2)
+			setInterruptLevel(v, v < Vba_IRQA ? 3 : 2);
+
 		mem.setDSP(this);
 
 		m_disasm.addSymbols(mem);
@@ -178,6 +181,16 @@ namespace dsp56k
 		}
 
 		const auto vba = interrupt;
+
+		// The program disabled the source in IPRC/IPRP after it raised the request, the DSP ignores it
+		if(getInterruptLevel(vba) < 0)
+		{
+			m_pendingInterrupts.pop_front();
+
+			if(m_pendingInterrupts.empty())
+				m_interruptFunc = m_execPeripheralsFunc;
+			return;
+		}
 
 		// A masked request stays pending until the mask allows it. The peripherals keep running meanwhile, as they do on
 		// the chip: firmware that masks interrupts and then waits for a peripheral flag waited forever otherwise
@@ -1412,10 +1425,17 @@ namespace dsp56k
 
 	bool DSP::injectInterrupt(uint32_t _interruptVectorAddress)
 	{
-		// A source has one pending flag on the chip. While its request waits for the mask to drop, the peripherals keep
-		// running (see execInterrupts), and a source that raises it again does not queue a second one
-		if(_interruptVectorAddress < Vba_End && isInterruptMasked(_interruptVectorAddress) && hasPendingInterrupt(_interruptVectorAddress))
-			return true;
+		if(_interruptVectorAddress < Vba_End)
+		{
+			// a source whose level field in IPRC/IPRP is 0 raises no interrupt
+			if(getInterruptLevel(_interruptVectorAddress) < 0)
+				return false;
+
+			// A source has one pending flag on the chip. While its request waits for the mask to drop, the peripherals keep
+			// running (see execInterrupts), and a source that raises it again does not queue a second one
+			if(isInterruptMasked(_interruptVectorAddress) && hasPendingInterrupt(_interruptVectorAddress))
+				return true;
+		}
 
 		queueInterrupt(_interruptVectorAddress);
 		return true;
@@ -1444,10 +1464,8 @@ namespace dsp56k
 
 	bool DSP::isInterruptMasked(const TWord _vba) const
 	{
-		const auto prio = _vba < Vba_IRQA ? 3 : 2;
-		const auto minPrio = mr().var & 0x3;
-
-		return prio < minPrio;
+		// I1:I0 in SR mask the levels below them. Level 3 is never masked, a disabled source always
+		return getInterruptLevel(_vba) < static_cast<int8_t>(mr().var & 0x3);
 	}
 
 	bool DSP::isVectorAddress(const TWord _pc) const
