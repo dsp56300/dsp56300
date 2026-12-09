@@ -154,6 +154,8 @@ namespace  dsp56k
 
 		// ALU extended
 		void and_xxxx();
+		static bool classifiesCcrWrite(TWord _opA);
+		void and_xxxxCcrClassification();
 		void or_xxxx();
 		void sub_xxxx();
 		void cmp_xxxx();
@@ -191,6 +193,7 @@ namespace  dsp56k
 		void bchg();
 		void bset();
 		void btst();
+		void btstCcrClassification();
 
 		// newly implemented
 		void eor_xx();

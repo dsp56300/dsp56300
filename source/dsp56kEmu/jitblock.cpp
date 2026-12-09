@@ -877,11 +877,9 @@ namespace dsp56k
 
 				asmjit::Label skipCCRupdate = m_asm.newLabel();
 
-				// We skip to update dirty CCRs if we are running a loop and the loop has not yet ended.
-				// Be sure to not skip CCR updates if the loop itself reads the SR before it has written to it
-				const auto writesSRbeforeRead = info.hasFlag(JitBlockInfo::Flags::WritesSRbeforeRead);
-				const auto readsSR = (info.readRegs & RegisterMask::SR) != RegisterMask::None;
-				if(isLoopBody && (writesSRbeforeRead || !readsSR))
+				// A partial CCR write does not replace the other dirty bits read in the next iteration.
+				const auto readBeforeWrite = info.ccrRead & ~info.ccrOverwrite;
+				if(isLoopBody && !(ccrDirty & readBeforeWrite))
 				{
 					jumpIfLoop(skipCCRupdate, 
 						r32(m_dspRegPool.get(PoolReg::DspPC, true, false)), 

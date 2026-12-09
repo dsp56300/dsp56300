@@ -82,7 +82,7 @@ namespace dsp56k
 
 		OpcodeInfo(And_SD,			"????????????????01JJd110",	"AND S,D", None, OpFlagCCR),
 		OpcodeInfo(And_xx,			"0000000101iiiiii10ood110",	"AND #xx,D", None, OpFlagCCR),
-		OpcodeInfo(And_xxxx,		"0000000101ooooo011ood110",	"AND #xxxx,D", ImmediateData),
+		OpcodeInfo(And_xxxx,		"0000000101ooooo011ood110",	"AND #xxxx,D", ImmediateData, OpFlagCCR),
 		OpcodeInfo(Andi,			"00000000iiiiiiii101110EE",	"AND(I) #xx,D", None, OpFlagCCR),
 
 		OpcodeInfo(Asl_D,			"????????????????0011d010",	"ASL D", None, OpFlagCCR),
@@ -153,11 +153,11 @@ namespace dsp56k
 		OpcodeInfo(Bsset_qq,		"0000010010qqqqqq1S1bbbbb",	"BSSET #n,[X or Y]:qq,xxxx", PCRelativeAddressExt, OpFlagBranch | OpFlagCondition | OpFlagPushPC),
 		OpcodeInfo(Bsset_S,			"0000110111DDDDDD101bbbbb",	"BSSET #n,S,xxxx", PCRelativeAddressExt, OpFlagBranch | OpFlagCondition | OpFlagPushPC),
 
-		OpcodeInfo(Btst_ea,			"0000101101MMMRRR0S1bbbbb",	"BTST #n,[X or Y]:ea", EffectiveAddress),		// Note: Doc typo, was ROS not R0S
-		OpcodeInfo(Btst_aa,			"0000101100aaaaaa0S1bbbbb",	"BTST #n,[X or Y]:aa"),
-		OpcodeInfo(Btst_pp,			"0000101110pppppp0S1bbbbb",	"BTST #n,[X or Y]:pp"),
-		OpcodeInfo(Btst_qq,			"0000000101qqqqqq0S1bbbbb",	"BTST #n,[X or Y]:qq"),
-		OpcodeInfo(Btst_D,			"0000101111DDDDDD011bbbbb",	"BTST #n,D"),
+		OpcodeInfo(Btst_ea,			"0000101101MMMRRR0S1bbbbb",	"BTST #n,[X or Y]:ea", EffectiveAddress, OpFlagCCR),		// Note: Doc typo, was ROS not R0S
+		OpcodeInfo(Btst_aa,			"0000101100aaaaaa0S1bbbbb",	"BTST #n,[X or Y]:aa", None, OpFlagCCR),
+		OpcodeInfo(Btst_pp,			"0000101110pppppp0S1bbbbb",	"BTST #n,[X or Y]:pp", None, OpFlagCCR),
+		OpcodeInfo(Btst_qq,			"0000000101qqqqqq0S1bbbbb",	"BTST #n,[X or Y]:qq", None, OpFlagCCR),
+		OpcodeInfo(Btst_D,			"0000101111DDDDDD011bbbbb",	"BTST #n,D", None, OpFlagCCR),
 
 		OpcodeInfo(Clb,				"0000110000011110000000SD",	"CLB S,D", None, OpFlagCCR),
 		OpcodeInfo(Clr,				"????????????????0001d011",	"CLR D", None, OpFlagCCR),
