@@ -73,6 +73,7 @@ namespace dsp56k
 		receivePollAfterClockRestart();
 		receivePollBtstBranchAfterClockRestart();
 		doLoopExitOnPendingInterrupt();
+		doLoopPartialCcrWrite();
 	}
 
 	JitUnittests::~JitUnittests()
@@ -1477,6 +1478,37 @@ namespace dsp56k
 		verify(taken->first == 0x3344);
 
 		dsp.getJit().setConfig(oldConfig);
+	}
+
+	/*	BSET and BTST write C only. TMI in the second iteration needs N from the previous ADD,
+		even when the first instruction of the loop is classified as a CCR write.
+	*/
+	void JitUnittests::doLoopPartialCcrWrite()
+	{
+		for(const bool bitSet : {true, false})
+		{
+			dsp.resetHW();
+			dsp.regs().r[0].var = 0;
+			dsp.set_m(0, 0xffffff);
+			dsp.regs().x.var = 0x123456;
+			dsp.regs().y.var = 0xffffff;
+			dsp.setALU(false, TReg56(0));
+			dsp.setALU(true, TReg56(0));
+			dsp.sr_clear(CCR_N);
+			dsp.memory().set(MemArea_X, 0, 0);
+			dsp.memory().set(MemArea_X, 1, 0);
+
+			const TWord pc = bitSet ? 0x3380 : 0x33c0;
+			auto end = emitToMemory(bitSet ? "bset #0,x:(r0)+" : "btst #0,x:(r0)+", pc + 2);
+			end = emitToMemory("tmi x0,a", end);
+			end = emitToMemory("add y0,b", end);
+			emitToMemory(0x060280, end - 1, pc);		// do #2, last instruction at end - 1
+			emitToMemory(0x0af080, end, end);
+			dsp.setPC(pc);
+			execUntil(end);
+			verify(dsp.aluA().var == 0x00123456000000);
+			verifyLoopRetired(2);
+		}
 	}
 
 	void JitUnittests::emit(const TWord _opA, TWord _opB, TWord _pc)
