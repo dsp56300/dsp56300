@@ -3,7 +3,7 @@
 #include "dsp.h"
 #include "interrupts.h"
 
-#if 1
+#if 0
 #define LOGESSI(S)		LOG("ESSI" << m_index << ' ' << S)
 #else
 #define LOGESSI(S)
