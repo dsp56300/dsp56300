@@ -328,7 +328,7 @@ namespace dsp56k
 
 	void Timers::injectInterrupt(const TWord _vba, const uint32_t _index) const
 	{
-		const auto offset = Vba_TIMER0_Compare - m_vbaBase;
-		m_peripherals.getDSP().injectInterrupt(offset + _vba + (_index << 2));
+		// _vba is the 56362 vector of timer 0, m_vbaBase the compare vector of timer 0 on this derivative
+		m_peripherals.getDSP().injectInterrupt(_vba - Vba_TIMER0_Compare + m_vbaBase + (_index << 2));
 	}
 }

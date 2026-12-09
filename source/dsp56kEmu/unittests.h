@@ -95,6 +95,7 @@ namespace  dsp56k
 		void essiDmaPendingRequestAtArm();
 		void essiReceiveLastSlotInterrupt();
 		void essiPortGpio();
+		void timerVectors56303();
 		void cmpu();
 		void mpyri();
 		void merge();

@@ -246,6 +246,7 @@ namespace dsp56k
 		essiDmaPendingRequestAtArm();
 		essiReceiveLastSlotInterrupt();
 		essiPortGpio();
+		timerVectors56303();
 		hostQueueDataWaitsForHostFlags();
 		hostQueueHostCommands();
 		hostStatusRegisterReadOnly();
@@ -2961,6 +2962,29 @@ namespace dsp56k
 		verify(pdrc() == 0x04);
 		verify(periph.read(Essi::ESSI_PCRC, Nop) == 0x38);
 		verify(periph.read(Essi::ESSI_PDRD, Nop) == 0);
+	}
+
+	/*	The 56303 has its timer vectors at $24-$2E. Its timers converted their 56362 vector the wrong way round and
+		interrupted at $84-$8E
+	*/
+	void UnitTests::timerVectors56303()
+	{
+		Peripherals56303 periph;
+		PeripheralsNop periphNop;
+		Memory mem303(g_defaultMemoryValidator, 0x10000);
+		DSP dsp303(mem303, &periph, &periphNop);
+
+		periph.write(XIO_IPRP, 3 << 8);						// TOL: timers at level 2
+		periph.write(Timers::M_TLR1, 0xfffff0);
+		periph.write(Timers::M_TCSR1, (1 << Timer::M_TE) | (1 << Timer::M_TOIE));
+
+		for(int i = 0; i < 16 && !dsp303.hasPendingInterrupts(); ++i)
+		{
+			dsp303.fastForward(1024, 1024);
+			periph.exec();
+		}
+
+		verify(dsp303.hasPendingInterrupt(Vba_TIMER1overflow));
 	}
 
 	/*	A masked interrupt stays pending while the peripherals keep running. The core used to stop them until the mask
