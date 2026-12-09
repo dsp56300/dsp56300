@@ -105,12 +105,18 @@ namespace dsp56k
 
 		void setPendingHostFlags01(uint32_t _pendingHostFlags)
 		{
-			m_pendingHostFlags01.store(static_cast<int32_t>(_pendingHostFlags), std::memory_order_release);
+			auto state = m_hsr.load(std::memory_order_acquire);
+			do
+			{
+				const auto next = (state & uint64_t(0xffffffff)) | (uint64_t(_pendingHostFlags) << 32);
+				if(m_hsr.compare_exchange_weak(state, next, std::memory_order_acq_rel, std::memory_order_acquire))
+					return;
+			} while(true);
 		}
 
 		bool hasPendingHostFlags01() const
 		{
-			return m_pendingHostFlags01.load(std::memory_order_acquire) >= 0;
+			return static_cast<int32_t>(m_hsr.load(std::memory_order_acquire) >> 32) >= 0;
 		}
 
 		void setHostFlags(uint8_t _flag0, uint8_t _flag1);
@@ -197,7 +203,9 @@ namespace dsp56k
 		bool dmaTriggerTransmit() const;
 		bool hasDmaReceiveTrigger() const;
 
-		TWord m_hsr = 0;
+		// Low 32 bits: HSR. High 32 bits: pending host flags (-1 means none).
+		// One atomic state orders direct writes against pending consumption.
+		std::atomic<uint64_t> m_hsr{uint64_t(0xffffffff) << 32};
 		std::atomic<TWord> m_hcr{0};		// HF2/HF3: DSP thread writes, UC thread reads (boot HF3 handshake)
 		TWord m_hpcr = 0;
 		RingBuffer<TWord, 8192, true> m_dataRX;
@@ -214,7 +222,6 @@ namespace dsp56k
 		CallbackWriteHDR m_callbackWriteHDR;
 		uint32_t m_rxRateLimit;		// minimum number of instructions between two RX interrupts
 		bool m_waitServeRXInterrupt = false;
-		std::atomic<int32_t> m_pendingHostFlags01{-1};	// pulse latch: UC/queue thread sets, DSP thread reads+clears
 
 		DmaChannel::RequestSource m_dmaReqSourceReceive;
 		DmaChannel::RequestSource m_dmaReqSourceTransmit;
