@@ -18,6 +18,16 @@ namespace dsp56k
 	namespace Inst = asmjit::x86::Inst;
 #endif
 
+	// asmjit reports the second register of a paired load as read only
+	static bool isSecondLoadedReg([[maybe_unused]] const asmjit::InstNode* _inst, [[maybe_unused]] const uint32_t _op)
+	{
+#ifdef HAVE_ARM64
+		return _op == 1 && _inst->id() == Inst::kIdLdp;
+#else
+		return false;
+#endif
+	}
+
 	JitOptimizer::JitOptimizer(JitEmitter& _emitter) : m_asm(_emitter)
 	{
 	}
@@ -722,7 +732,7 @@ namespace dsp56k
 				for(uint32_t i = 0; i < rwInfo.opCount() && i < opCount; ++i)
 				{
 					const auto& opInfo = rwInfo.operand(i);
-					if(opInfo.isWrite() || opInfo.isReadWrite())
+					if(opInfo.isWrite() || opInfo.isReadWrite() || isSecondLoadedReg(inst, i))
 					{
 						bool valid;
 						const auto idx = regIndex(inst->op(i), valid);

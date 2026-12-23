@@ -241,9 +241,24 @@ namespace dsp56k
 			if(mode->testSR(SRB_S1))	r >>= 1;
 			if(mode->testSR(SRB_S0))	r <<= 1;
 
+			// the same as below, with masks that fit into the instructions
+			const auto mask = (r << 1) - 1;
+
 			m_asm.mov(rounder, asmjit::Imm(r));
+			m_asm.add(d, rounder.get());
+
+			if(!mode->testSR(SRB_RM))
+			{
+				m_asm.and_(rounder, d, asmjit::Imm(~(r << 1)));
+				m_asm.tst(d, asmjit::Imm(mask));
+				m_asm.csel(d, rounder.get(), d, asmjit::arm::CondCode::kZero);
+			}
+
+			m_asm.and_(d, d, asmjit::Imm(~mask));
+
+			ccr_dirty(ab, d, static_cast<CCRMask>(CCR_E | CCR_N | CCR_U | CCR_Z | CCR_V));
+			return;
 		}
-		else
 		{
 			m_asm.mov(rounder, asmjit::Imm(0x800000ull << g_aluBitOffset));
 
@@ -280,20 +295,12 @@ namespace dsp56k
 				}
 			};
 
-			if(mode)
-			{
-				if(!mode->testSR(SRB_RM))
-					noSM();
-			}
-			else
-			{
-				const auto skipNoScalingMode = m_asm.newLabel();
+			const auto skipNoScalingMode = m_asm.newLabel();
 
-				// if (!sr_test_noCache(SR_RM))
-				m_asm.tbnz(m_dspRegs.getSR(JitDspRegs::Read), asmjit::Imm(SRB_RM), skipNoScalingMode);
-				noSM();
-				m_asm.bind(skipNoScalingMode);
-			}
+			// if (!sr_test_noCache(SR_RM))
+			m_asm.tbnz(m_dspRegs.getSR(JitDspRegs::Read), asmjit::Imm(SRB_RM), skipNoScalingMode);
+			noSM();
+			m_asm.bind(skipNoScalingMode);
 
 			// all bits to the right of and including the rounding position are cleared.
 			// _alu.var&=~mask;

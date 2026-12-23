@@ -164,6 +164,24 @@ namespace dsp56k
 		m_block.dspRegPool().movDspReg(r, m_block.dsp().regs().sc);		m_asm.inc(r);		m_block.dspRegPool().movDspReg(m_block.dsp().regs().sc, r);
 	}
 
+	void JitOps::limitField(const JitReg64& _dst, const JitReg64& _src, const int _shift, const int _bits)
+	{
+		// The value fits if its lower bits, sign extended, are the same value. If not, the limit is all ones or its
+		// inverse, by the sign
+		const auto maxValue = (1ull << (_bits - 1)) - 1;
+		const RegGP field(m_block);
+		{
+			const RegScratch limit(m_block);
+			m_asm.sbfx(r64(field), _src, asmjit::Imm(_shift), asmjit::Imm(_bits));
+			m_asm.asr(r64(limit), _src, asmjit::Imm(63));
+			m_asm.eor(r64(limit), r64(limit), asmjit::Imm(maxValue));
+			m_asm.cmp(r64(field), _src, asmjit::arm::asr(_shift));
+			m_asm.csel(_dst, r64(field), r64(limit), asmjit::arm::CondCode::kEqual);
+		}
+		ccr_update_ifNotZero(CCRB_L);
+		m_asm.and_(_dst, _dst, asmjit::Imm((1ull << _bits) - 1));
+	}
+
 	void JitOps::transferSaturation24(const JitReg64& _dst, const JitReg64& _src)
 	{
 		// scaling
@@ -184,7 +202,8 @@ namespace dsp56k
 				--shift;
 			if(mode->testSR(SRB_S0))
 				++shift;
-			m_asm.asr(_dst, _src, asmjit::Imm(shift));
+			limitField(_dst, _src, shift, 24);
+			return;
 		}
 		else
 		{
@@ -308,7 +327,8 @@ namespace dsp56k
 				--shift;
 			if(mode->testSR(SRB_S0))
 				++shift;
-			m_asm.asr(_dst, _dst, asmjit::Imm(shift));
+			limitField(_dst, _dst, shift, 48);
+			return;
 		}
 		else
 		{

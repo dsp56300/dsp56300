@@ -687,6 +687,22 @@ namespace dsp56k
 		auto addCounts = [this](asmjit::BaseNode* _cursor, const TWord _instructions, const TWord _cycles)
 		{
 			m_asm.setCursor(_cursor);
+#ifdef HAVE_ARM64
+			if(_instructions <= 0xfff && _cycles <= 0xfff)
+			{
+				static_assert(sizeof(m_dsp.getCycles()) == sizeof(uint64_t));
+				assert(&m_dsp.getCycles() == &m_dsp.getInstructionCounter() + 1);
+
+				const auto ptr = dspRegPool().makeDspPtr(&m_dsp.getInstructionCounter(), sizeof(uint64_t));
+				const RegScratch instructions(*this);
+				const RegGP cycles(*this);
+				m_asm.ldp(r64(instructions), r64(cycles), ptr);
+				m_asm.add(r64(instructions), r64(instructions), asmjit::Imm(_instructions));
+				m_asm.add(r64(cycles), r64(cycles), asmjit::Imm(_cycles));
+				m_asm.stp(r64(instructions), r64(cycles), ptr);
+				return;
+			}
+#endif
 			increaseInstructionCount(asmjit::Imm(_instructions));
 			increaseCycleCount(asmjit::Imm(_cycles));
 		};

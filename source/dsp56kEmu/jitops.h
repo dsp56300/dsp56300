@@ -487,6 +487,9 @@ namespace dsp56k
 		void transfer24ToAlu(TWord _alu, const DspValue& _src, bool _sourceIs8Bit = false) const;
 		void transferSaturation24(const JitReg64& _dst, const JitReg64& _src);
 		void transferSaturation48(const JitReg64& _dst, const JitReg64& _src);
+#ifdef HAVE_ARM64
+		void limitField(const JitReg64& _dst, const JitReg64& _src, int _shift, int _bits);
+#endif
 
 		// Sixteen-bit Arithmetic mode bus transfers (FM 3.5.1)
 		bool isSixteenBitArithmetic() const;
