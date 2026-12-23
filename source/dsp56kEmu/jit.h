@@ -103,6 +103,9 @@ namespace dsp56k
 
 		void onFuncsResized(const JitBlockChain& _chain) const;
 
+		void onAddressOccupied(const TWord _pc)			{ m_blockCounts.ensureBlockForIndex(_pc); ++m_blockCounts[_pc]; }
+		void onAddressUnoccupied(const TWord _pc)		{ --m_blockCounts[_pc]; }
+
 		JitTrampoline& getTrampoline() { return m_trampoline; }
 
 	private:
@@ -121,6 +124,9 @@ namespace dsp56k
 
 		std::unordered_map<JitDspMode, std::unique_ptr<JitBlockChain>, DspModeHash> m_chains;
 		JitBlockChain* m_currentChain = nullptr;
+
+		// per P address, the number of chains that have a block there. A program that loads code writes to P memory all the time
+		MmuArray<uint16_t> m_blockCounts;
 
 		std::vector<TJitFunc> m_jitFuncs;
 		std::set<TWord> m_volatileP;

@@ -122,6 +122,8 @@ namespace dsp56k
 
 	Jit::Jit(DSP& _dsp) : m_dsp(_dsp), m_trampoline(_dsp), m_rt(new JitRuntime())
 	{
+		m_blockCounts.init(_dsp.memory().sizeP(), 0);
+
 		m_emitters.reserve(16);
 		m_blockRuntimeDatas.reserve(0x10000);
 
@@ -259,8 +261,11 @@ namespace dsp56k
 	{
 		m_dsp.memory().forEachAlias(_offset, [this](const TWord _addr)
 		{
-			for (auto& it : m_chains)
-				it.second->notifyPMemWrite(_addr, it.second.get() == m_currentChain);
+			if(_addr < m_blockCounts.size() && m_blockCounts[_addr])
+				destroy(_addr);
+
+			if(m_currentChain)
+				m_currentChain->setMaxUsedPAddress(_addr);
 
 			m_maxUsedPAddress = std::max(m_maxUsedPAddress, static_cast<size_t>(_addr));
 		});
@@ -362,17 +367,8 @@ namespace dsp56k
 			return;
 
 		// see JitConfig::trackVolatilePMemory
-		if (m_config.trackVolatilePMemory)
-		{
-			for (const auto& it : m_chains)
-			{
-				if (it.second->getBlock(pMemWriteAddr))
-				{
-					m_volatileP.insert(pMemWriteAddr);
-					break;
-				}
-			}
-		}
+		if (m_config.trackVolatilePMemory && pMemWriteAddr < m_blockCounts.size() && m_blockCounts[pMemWriteAddr])
+			m_volatileP.insert(pMemWriteAddr);
 
 		notifyProgramMemWrite(pMemWriteAddr);
 		m_dsp.notifyProgramMemWrite(pMemWriteAddr);

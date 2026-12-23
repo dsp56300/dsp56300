@@ -117,6 +117,8 @@ namespace dsp56k
 		for (auto i = first; i < last; ++i)
 		{
 			assert(m_jitCache[i].block == nullptr || m_jitCache[i].block == _block);
+			if(!m_jitCache[i].block)
+				m_jit.onAddressOccupied(i);
 			m_jitCache[i].block = _block;
 			if (i == first)
 				m_jitFuncs[i] = Jit::updateRunFunc(m_jitCache[i]);
@@ -136,6 +138,8 @@ namespace dsp56k
 
 		for(auto i=first; i<last; ++i)
 		{
+			if(m_jitCache[i].block)
+				m_jit.onAddressUnoccupied(i);
 			m_jitCache[i].block = nullptr;
 			m_jitFuncs[i] = &funcCreate;
 		}
@@ -187,10 +191,10 @@ namespace dsp56k
 //					LOG("Returning single-op " << HEX(opA) << " at PC " << HEX(_pc));
 					assert(cacheEntry.block == nullptr);
 
-					cacheEntry.block = it->second;
+					auto* block = it->second;
 					cacheEntry.removeSingleOp(it);
 
-					occupyArea(cacheEntry.block);
+					occupyArea(block);
 
 					if(_execute)
 						exec(_pc);
@@ -238,13 +242,6 @@ namespace dsp56k
 	void JitBlockChain::exec(const TWord _pc, const TJitFunc& _f) const
 	{
 		m_jit.getTrampoline().execOne(&m_jit.dsp().regs(), _pc, _f);
-	}
-
-	void JitBlockChain::notifyPMemWrite(const TWord _addr, const bool _isCurrentChain)
-	{
-		destroy(_addr);
-		if(_isCurrentChain)
-			ensureFuncSize(_addr);
 	}
 
 	void JitBlockChain::destroyParents(JitBlockRuntimeData* _block)
