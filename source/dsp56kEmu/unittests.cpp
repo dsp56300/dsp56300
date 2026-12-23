@@ -86,6 +86,7 @@ namespace dsp56k
 	{
 		conditionCodes();
 		ccrGroundTruth();
+		halfRegisterThenWhole();
 		aguModulo();
 		aguMultiWrapModulo();
 		aguBitreverse();
@@ -10181,6 +10182,26 @@ namespace dsp56k
 		execUntil(finalPC);
 
 		verify(dsp.aluA().var == 0x00000003000000);	// 3 adds total
+	}
+
+	// Found by running random programs with and without translation
+	void UnitTests::halfRegisterThenWhole()
+	{
+		// a half of X that is written has to survive if all of X is read before it is stored
+		dsp.resetHW();
+		dsp.regs().x.var = 0x445566000000;
+
+		TWord pc = 0x100;
+		pc = emitToMemory("move #>$112233,x0", pc);
+		pc = emitToMemory("adc x,a", pc);
+		const auto end = pc;
+		emitToMemory("jmp $103", pc);
+
+		verify(end == 0x103);
+		dsp.setPC(0x100);
+		execUntil(end);
+
+		verify(dsp.regs().x.var == 0x445566112233);
 	}
 
 	// Sixteen-bit Arithmetic mode EXTRACT/EXTRACTU/INSERT, both control word forms. Every expectation
