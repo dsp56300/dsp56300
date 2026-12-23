@@ -476,6 +476,9 @@ namespace dsp56k
 			if(!directJumps)
 				emitter->block.disableDirectJumps();
 			initEmitter();
+			// looking for children has registered the block already, it would find itself in the way
+			if(m_jitCache[_pc].block == b)
+				unoccupyArea(b);
 			b->reset();
 			return emitBlock();
 		};
