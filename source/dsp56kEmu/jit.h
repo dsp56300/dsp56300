@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <memory>
 
 #include "types.h"
@@ -124,6 +125,8 @@ namespace dsp56k
 
 		std::unordered_map<JitDspMode, std::unique_ptr<JitBlockChain>, DspModeHash> m_chains;
 		JitBlockChain* m_currentChain = nullptr;
+		TWord m_modeSR = 0;					// the registers that m_currentChain was chosen by
+		std::array<TWord, 8> m_modeM{};
 
 		// per P address, the number of chains that have a block there. A program that loads code writes to P memory all the time
 		MmuArray<uint16_t> m_blockCounts;

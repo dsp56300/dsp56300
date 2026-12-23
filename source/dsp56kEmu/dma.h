@@ -226,7 +226,12 @@ namespace dsp56k
 		const TWord& getDCO(const TWord _channel) const { return m_channels[_channel].getDCO(); }
 		const TWord& getDCR(const TWord _channel) const { return m_channels[_channel].getDCR(); }
 
-		uint32_t exec() noexcept;
+		uint32_t exec() noexcept
+		{
+			if((m_dstr & (1 << Dact)) == 0)
+				return g_maxPeripheralDelay;
+			return execActive();
+		}
 		void setActiveChannel(TWord _channel);
 		void clearActiveChannel();
 
@@ -237,6 +242,8 @@ namespace dsp56k
 		void removeTriggerTarget(const DmaChannel* _channel);
 
 	private:
+		uint32_t execActive() noexcept;
+
 		TWord m_dstr;
 		std::array<DmaChannel, 6> m_channels;
 		std::array<TWord, 4> m_dor{};

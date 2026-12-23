@@ -909,11 +909,8 @@ namespace dsp56k
 		return m_dor[_index];
 	}
 
-	uint32_t Dma::exec() noexcept
+	uint32_t Dma::execActive() noexcept
 	{
-		if((m_dstr & (1 << Dact)) == 0)
-			return IPeripherals::MaxDelayCycles;
-
 		auto delay = m_channels[0].exec();
 
 		delay = std::min(delay, m_channels[1].exec());

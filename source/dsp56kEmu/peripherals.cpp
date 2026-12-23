@@ -799,7 +799,7 @@ namespace dsp56k
 		m_dax.setClocks(m_esaiClock.getSpeedInHz(), m_esaiClock.getExternalClockFrequency());
 
 		auto delay = m_esaiClock.exec();
-		delay = std::min(delay, m_dax.exec());
+		delay = std::min(delay, m_dax.exec(getDSP().getInstructionCounter()));
 		delay = std::min(delay, m_hdi08.exec());
 		if (!m_disableTimers)
 			delay = std::min(delay, m_timers.exec());

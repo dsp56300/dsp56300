@@ -247,7 +247,8 @@ namespace dsp56k
 			perif[0]->resetDelayCycles(getInstructionCounter(), delayA);
 //			perif[1]->resetDelayCycles(getInstructionCounter(), delayB);
 
-			processExternalInterrupts();
+			if(!m_pendingExternalInterrupts.empty())
+				processExternalInterrupts();
 		}
 
 		uint32_t getRemainingPeripheralsCycles() const

@@ -65,11 +65,8 @@ namespace dsp56k
 		m_lastFrameClock = m_periph.getDSP().getInstructionCounter();
 	}
 
-	void DAX::setClocks(const uint64_t _coreClockHz, const uint32_t _aciClockHz)
+	void DAX::updateClocks(const uint64_t _coreClockHz, const uint32_t _aciClockHz)
 	{
-		if(m_coreClockHz == _coreClockHz && m_aciClockHz == _aciClockHz)
-			return;
-
 		m_coreClockHz = _coreClockHz;
 		m_aciClockHz = _aciClockHz;
 
@@ -156,23 +153,14 @@ namespace dsp56k
 			m_frameInBlock = 0;
 	}
 
-	uint32_t DAX::exec() noexcept
+	uint32_t DAX::execFrame(const uint64_t _clock) noexcept
 	{
-		if(!m_pinsEnabled || !m_cyclesPerFrame)
-			return IPeripherals::MaxDelayCycles;
-
-		const auto clock = m_periph.getDSP().getInstructionCounter();
-		const auto elapsed = clock - m_lastFrameClock;
-
-		if(elapsed < m_cyclesPerFrame)
-			return static_cast<uint32_t>(m_cyclesPerFrame - elapsed);
-
 		// A long gap between two calls must not turn into a burst of frames, the transmitter runs
 		// at a fixed rate. Advance one frame and carry the remainder into the next period
 		m_lastFrameClock += m_cyclesPerFrame;
 
-		if(clock - m_lastFrameClock >= m_cyclesPerFrame)
-			m_lastFrameClock = clock;
+		if(_clock - m_lastFrameClock >= m_cyclesPerFrame)
+			m_lastFrameClock = _clock;
 
 		transmitFrame();
 

@@ -90,7 +90,18 @@ namespace dsp56k
 		TWord readTX();
 		void writeTX(TWord _val);
 
-		uint32_t exec() noexcept;
+		uint32_t exec() noexcept
+		{
+			// nothing to do unless a word came in, or the transmit register ran empty and that has not been reported yet
+			if(dsp56k::bittest(m_hpcr, HPCR_HEN))
+			{
+				if((!m_waitServeRXInterrupt && !m_dataRX.empty()) || (m_transmitDataAlwaysEmpty
+					? m_pendingTXInterrupts > 0
+					: (!dsp56k::bittest(m_hsr, HSR_HTDE) && m_dataTX.empty())))
+					return execTransfer();
+			}
+			return g_maxPeripheralDelay;
+		}
 
 		TWord readRX(Instruction _inst);
 
@@ -193,6 +204,8 @@ namespace dsp56k
 		}
 
 	private:
+		uint32_t execTransfer() noexcept;
+
 		bool dmaTriggerReceive() const;
 		bool dmaTriggerTransmit() const;
 		bool hasDmaReceiveTrigger() const;

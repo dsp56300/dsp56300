@@ -8,6 +8,8 @@
 
 #include "asmjit/core/jitruntime.h"
 
+#include <cstring>
+
 #define WAIT_FOR_PROFILER 0
 
 using namespace asmjit;
@@ -454,6 +456,18 @@ namespace dsp56k
 
 	void Jit::checkModeChange() noexcept
 	{
+		// Every long interrupt and its return come here, and few of them change anything
+		const auto& regs = dsp().regs();
+		const auto sr = static_cast<TWord>(regs.sr.var) & JitDspMode::SrModeChangeRelevantBits;
+
+		static_assert(sizeof(regs.m) == sizeof(m_modeM));
+
+		if(m_currentChain && sr == m_modeSR && !memcmp(&regs.m, &m_modeM, sizeof(m_modeM)))
+			return;
+
+		m_modeSR = sr;
+		memcpy(&m_modeM, &regs.m, sizeof(m_modeM));
+
 		JitDspMode mode;
 
 		mode.initialize(dsp());
