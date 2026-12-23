@@ -629,6 +629,10 @@ namespace dsp56k
 			else if(m_xmList.get(xmDst, _dst))
 			{
 				spillMove(xmDst, xmSrc);
+
+				// the move to the source is needed now, and the one to the destination does not hold its value anymore
+				m_moveToXmmInstruction[_src].reset();
+				m_moveToXmmInstruction[_dst].reset();
 			}
 			else
 				return false;
@@ -1409,6 +1413,10 @@ namespace dsp56k
 
 	void JitDspRegPool::spillMove(const PoolReg _reg, const SpillReg& _dst, const JitRegGP& _src)
 	{
+		// nothing has read what was moved there before. The register is not saved for the caller if only that move uses it
+		if(m_moveToXmmInstruction[_reg].isValid())
+			removeNode(m_moveToXmmInstruction[_reg].spillMoveOp);
+
 		m_moveToXmmInstruction[_reg].beforeSpillMoveOp = m_block.asm_().cursor();
 		m_moveToXmmInstruction[_reg].sourceReg = _src;
 		spillMove(_dst, _src);
