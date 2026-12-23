@@ -457,9 +457,16 @@ namespace dsp56k
 		asmjit::BaseNode* cursorAfterOps = nullptr;
 		TWord pMemSize = 0;
 
+		// The register pool may remove the move that was emitted last, code that is inserted behind it would be lost
+		auto insertPosition = [this]()
+		{
+			m_asm.comment("");
+			return m_asm.cursor();
+		};
+
 		auto emitOps = [&]()
 		{
-			cursorInsertIncreaseInstructionCount = m_asm.cursor();
+			cursorInsertIncreaseInstructionCount = insertPosition();
 
 			if(fastInterruptMode != JitOps::FastInterruptMode::Static && info.terminationReason != JitBlockInfo::TerminationReason::PopPC)
 			{
@@ -495,7 +502,7 @@ namespace dsp56k
 			{
 				opPC = _pc + pMemSize;
 
-				const PeripheralAccess opStart{m_asm.cursor(), _rt.m_encodedInstructionCount, _rt.m_encodedCycles};
+				const PeripheralAccess opStart{insertPosition(), _rt.m_encodedInstructionCount, _rt.m_encodedCycles};
 				m_opAccessesPeripherals = false;
 
 				m_dsp.memory().getOpcode(opPC, opA, opB);
@@ -598,7 +605,7 @@ namespace dsp56k
 			assert(opIndex == m_opCycles.size());
 			assert(_rt.getEncodedCycleCount() >= _rt.getEncodedInstructionCount());
 
-			cursorAfterOps = m_asm.cursor();
+			cursorAfterOps = insertPosition();
 		};
 
 		emitOps();
