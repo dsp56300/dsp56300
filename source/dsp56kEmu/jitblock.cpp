@@ -944,12 +944,44 @@ namespace dsp56k
 			if(!leaveLoop(leaveFirst, {}, first))
 				return false;
 
+			// The copy is only entered at the start of the loop, which means that the first iteration has found LF set and LA
+			// at the end of this block, and that LC is not zero. If the loop does not write them, it does not need to look again
+			const auto isPlainLoop = !any(info.writtenRegs, RegisterMask::LA | RegisterMask::LC);
+
+			// LC tells how many iterations the copy will run. Nothing but a peripheral access looks at the counts before it is left
+			const auto countOnce = isPlainLoop && m_peripheralAccesses.empty();
+
+			if(countOnce)
+			{
+				const auto ptr = dspRegPool().makeDspPtr(&m_dsp.getInstructionCounter(), sizeof(uint64_t));
+				const RegScratch instructions(*this);
+				const RegGP cycles(*this);
+				const RegGP iterations(*this);
+				const RegGP factor(*this);
+
+				const auto lc = r32(m_dspRegPool.get(PoolReg::DspLC, true, false));
+
+				if(m_config.maxDoIterations)
+					m_asm.and_(r32(iterations), lc, asmjit::Imm(m_config.maxDoIterations - 1));
+				else
+					m_asm.mov(r32(iterations), lc);
+
+				m_asm.ldp(r64(instructions), r64(cycles), ptr);
+				m_asm.mov(r32(factor), asmjit::Imm(_rt.getEncodedInstructionCount()));
+				m_asm.madd(r64(instructions), r64(iterations), r64(factor), r64(instructions));
+				m_asm.mov(r32(factor), asmjit::Imm(_rt.getEncodedCycleCount()));
+				m_asm.madd(r64(cycles), r64(iterations), r64(factor), r64(cycles));
+				m_asm.stp(r64(instructions), r64(cycles), ptr);
+			}
+
 			m_asm.bind(loopTop);
 			m_dspRegs.ccrDirtyFlags() = static_cast<CCRMask>(0);
 
 			emitOps();
-			emitCounts();
-			emitLoopEnd();
+			if(!countOnce)
+				emitCounts();
+			if(!isPlainLoop)
+				emitLoopEnd();
 			updateCcrInLoop();
 
 			// the usual case is that every register ends up where it was
@@ -962,10 +994,58 @@ namespace dsp56k
 
 			const auto needsMoves = m_dspRegPool.moveRegs(end, first, true) != 0;
 
-			if(!leaveLoop(loopExit, needsMoves ? asmjit::Label() : loopTop, again))
+			if(isPlainLoop)
+			{
+				const RegGP temp(*this);
+
+				m_dspRegPool.get(PoolReg::DspSR, true, true);
+				m_dspRegPool.get(PoolReg::DspLA, true, true);
+				const auto regPC = r32(m_dspRegPool.get(PoolReg::DspPC, true, true));
+				const auto regLC = r32(m_dspRegPool.get(PoolReg::DspLC, true, true));
+
+				if(!m_dspRegPool.getState(again))
+					return false;
+
+				const auto leave = m_asm.newLabel();
+				const auto stay = m_asm.newLabel();
+
+				// a count that has reached zero is a multiple of maxDoIterations, too
+				m_asm.sub(regLC, regLC, asmjit::Imm(1));
+				if(m_config.maxDoIterations)
+				{
+					m_asm.test_(regLC, asmjit::Imm(m_config.maxDoIterations - 1));
+					if(needsMoves)
+						m_asm.jz(leave);
+					else
+						m_asm.jnz(loopTop);
+				}
+				else if(needsMoves)
+				{
+					m_asm.cbz(regLC, leave);
+				}
+				else
+				{
+					m_asm.cbnz(regLC, loopTop);
+				}
+
+				if(needsMoves)
+				{
+					m_dspRegPool.moveRegs(again, first);
+					m_asm.jmp(loopTop);
+					m_asm.bind(leave);
+				}
+
+				m_asm.cbnz(regLC, stay);
+				m_asm.mov(regPC, asmjit::Imm(pcNext));
+				JitOps(*this, _rt, fastInterruptMode).do_end(temp);
+				m_asm.jmp(loopExit);
+				m_asm.bind(stay);
+				m_asm.mov(regPC, asmjit::Imm(pcFirst));
+			}
+			else if(!leaveLoop(loopExit, needsMoves ? asmjit::Label() : loopTop, again))
 				return false;
 
-			if(needsMoves)
+			if(needsMoves && !isPlainLoop)
 			{
 				m_dspRegPool.moveRegs(again, first);
 				m_asm.jmp(loopTop);
