@@ -7,6 +7,10 @@
 #include "jitblockruntimedata.h"
 #include "jitstackhelper.h"
 
+#include <algorithm>
+#include <set>
+#include <unordered_map>
+
 #define LOGRP(S)		do{}while(0)
 //#define LOGRP(S)		LOG(S)
 
@@ -124,6 +128,7 @@ namespace dsp56k
 		JitRegGP res;
 		m_gpList.acquire(res, _reg, m_repMode);
 		m_block.stack().setUsed(res);
+		m_beforeLastMove[_reg] = m_block.asm_().cursor();
 
 		// Do we still have it in an XMM reg?
 		SpillReg xmReg;
@@ -139,7 +144,7 @@ namespace dsp56k
 			else if(m_moveToXmmInstruction[_reg].isValid())
 			{
 				// we do not need the spill move if the register was never used anyway
-				m_block.asm_().removeNode(m_moveToXmmInstruction[_reg].spillMoveOp);
+				removeNode(m_moveToXmmInstruction[_reg].spillMoveOp);
 			}
 			else
 			{
@@ -320,6 +325,192 @@ namespace dsp56k
 	{
 		clearWritten(_reg);
 		release(_reg);
+	}
+
+	bool JitDspRegPool::getState(State& _state)
+	{
+		if(m_lockedGps != DspRegFlags::None || isLoadedConditionally())
+			return false;
+
+		_state.written = m_writtenDspRegs;
+
+		for(size_t i=0; i<DspCount; ++i)
+		{
+			const auto r = static_cast<PoolReg>(i);
+			_state.gps[i].reset();
+			_state.xmms[i].reset();
+
+			// a spill that is removed later because nothing in the block reads it is one that the next pass may read
+			m_moveToXmmInstruction[i].reset();
+
+			if(!m_gpList.get(_state.gps[i], r) && m_xmList.get(_state.xmms[i], r))
+				setUsed(_state.xmms[i].reg);
+
+			if(!_state.isUsed(i))
+				continue;
+
+			// X and Y are tied to their halves, the others live within one instruction only
+			if(r == DspX || r == DspY || r == DspAwrite || r == DspBwrite || (r >= TempA && r <= LastTemp))
+				return false;
+		}
+		return true;
+	}
+
+	void JitDspRegPool::removeNode(asmjit::BaseNode* _node)
+	{
+		for(auto& node : m_beforeLastMove)
+		{
+			if(node == _node)
+				node = _node->prev();
+		}
+		m_block.asm_().removeNode(_node);
+	}
+
+	bool JitDspRegPool::isLoadedConditionally() const
+	{
+		std::unordered_map<const asmjit::BaseNode*, size_t> positions;
+		std::unordered_map<uint32_t, size_t> labels;
+		std::vector<std::pair<size_t, uint32_t>> branches;
+
+		size_t pos = 0;
+
+		for(const auto* node = m_block.asm_().firstNode(); node; node = node->next())
+		{
+			positions[node] = ++pos;
+
+			if(node->isLabel())
+			{
+				labels[node->as<asmjit::LabelNode>()->labelId()] = pos;
+			}
+			else if(node->isInst())
+			{
+				const auto* inst = node->as<asmjit::InstNode>();
+				for(uint32_t i=0; i<inst->opCount(); ++i)
+				{
+					if(inst->op(i).isLabel())
+						branches.emplace_back(pos, inst->op(i).id());
+				}
+			}
+		}
+
+		// what a branch to a rare path skips ends at a label that nothing jumps to yet, which is the next one of that kind
+		std::set<size_t> returnLabels;
+		for(const auto& [id, p] : labels)
+		{
+			if(std::none_of(branches.begin(), branches.end(), [&, i = id](const auto& _b) { return _b.second == i; }))
+				returnLabels.insert(p);
+		}
+
+		for(size_t i=0; i<DspCount; ++i)
+		{
+			const auto r = static_cast<PoolReg>(i);
+
+			if(!isInUse(r))
+				continue;
+
+			const auto itPos = positions.find(m_beforeLastMove[i]);
+
+			if(itPos == positions.end())
+				return true;
+
+			const auto p = itPos->second;
+
+			for(const auto& [branch, id] : branches)
+			{
+				if(branch > p)
+					break;
+
+				const auto it = labels.find(id);
+
+				if(it != labels.end())
+				{
+					if(it->second > p)
+						return true;
+				}
+				else
+				{
+					const auto itReturn = returnLabels.upper_bound(branch);
+					if(itReturn != returnLabels.end() && *itReturn > p)
+						return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	bool JitDspRegPool::holdSameRegs(const State& _a, const State& _b)
+	{
+		for(size_t i=0; i<DspCount; ++i)
+		{
+			if(_a.isUsed(i) != _b.isUsed(i))
+				return false;
+		}
+		return _a.written == _b.written;
+	}
+
+	size_t JitDspRegPool::moveRegs(const State& _from, const State& _to, const bool _countOnly/* = false*/) const
+	{
+		struct Move
+		{
+			JitReg src, dst;
+		};
+
+		std::vector<Move> moves;
+
+		for(size_t i=0; i<DspCount; ++i)
+		{
+			if(!_from.isUsed(i))
+				continue;
+
+			const auto src = _from.gps[i].isValid() ? static_cast<JitReg>(r64(_from.gps[i])) : static_cast<JitReg>(_from.xmms[i].reg);
+			const auto dst = _to.gps[i].isValid() ? static_cast<JitReg>(r64(_to.gps[i])) : static_cast<JitReg>(_to.xmms[i].reg);
+
+			if(!src.equals(dst))
+				moves.push_back({src, dst});
+		}
+
+		const auto count = moves.size();
+
+		if(_countOnly)
+			return count;
+
+		auto& a = m_block.asm_();
+
+		auto emitMove = [&a](const JitReg& _dst, const JitReg& _src)
+		{
+			if(_dst.isGp() && _src.isGp())
+				a.mov(_dst.as<JitReg64>(), _src.as<JitReg64>());
+			else if(_dst.isGp())
+				a.movq(_dst.as<JitReg64>(), _src.as<JitReg128>());
+			else if(_src.isGp())
+				a.movq(_dst.as<JitReg128>(), _src.as<JitReg64>());
+			else
+				a.movdqa(_dst.as<JitReg128>(), _src.as<JitReg128>());
+		};
+
+		while(!moves.empty())
+		{
+			// a register can be written once nothing is left that reads it
+			const auto it = std::find_if(moves.begin(), moves.end(), [&](const Move& _m)
+			{
+				return std::none_of(moves.begin(), moves.end(), [&](const Move& _o) { return _o.src.equals(_m.dst); });
+			});
+
+			if(it != moves.end())
+			{
+				emitMove(it->dst, it->src);
+				moves.erase(it);
+				continue;
+			}
+
+			// only cycles are left, open one
+			auto& m = moves.front();
+			const auto temp = m.src.isGp() ? static_cast<JitReg>(regReturnVal) : static_cast<JitReg>(regXMMTempA);
+			emitMove(temp, m.src);
+			m.src = temp;
+		}
+
+		return count;
 	}
 
 	// Runs inside a block, which goes on with the pool as it was: only what the block wrote so far is stored, and the
@@ -593,6 +784,7 @@ namespace dsp56k
 
 			setSpilled(dspReg);
 
+			m_beforeLastMove[dspReg] = m_block.asm_().cursor();
 			spillMove(dspReg, xmReg, hostReg);
 
 			return;
@@ -999,7 +1191,7 @@ namespace dsp56k
 					m_block.asm_().setCursor(spillMove.spillMoveOp);
 
 					store(_dst, spillMove.sourceReg);
-					m_block.asm_().removeNode(m_moveToXmmInstruction[_dst].spillMoveOp);
+					removeNode(m_moveToXmmInstruction[_dst].spillMoveOp);
 
 					m_block.asm_().setCursor(m_block.asm_().lastNode());
 				}
@@ -1013,7 +1205,7 @@ namespace dsp56k
 			else if(spillMove.isValid())
 			{
 				// if a GP was moved to an XMM but the register was never used, we can remove the mov instruction, too
-				m_block.asm_().removeNode(spillMove.spillMoveOp);
+				removeNode(spillMove.spillMoveOp);
 			}
 
 			spillMove.reset();
@@ -1052,6 +1244,7 @@ namespace dsp56k
 	{
 		clear();
 		m_moveToXmmInstruction.fill({});
+		m_beforeLastMove.fill(nullptr);
 		m_isParallelOp = false;
 		m_repMode = false;
 		m_dirty = false;

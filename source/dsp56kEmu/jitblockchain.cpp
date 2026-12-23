@@ -439,15 +439,20 @@ namespace dsp56k
 //		m_logger->addFlags(asmjit::FormatFlags::kHexImms | /*asmjit::FormatFlags::kHexOffsets |*/ asmjit::FormatFlags::kMachineCode);
 //		emitter->codeHolder.setLogger(m_logger.get());
 
-		if(m_jit.getConfig().asmjitDiagnostics)
+		auto initEmitter = [&]()
 		{
-			emitter->emitter.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateIntermediate);
-			emitter->emitter.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateAssembler);
-		}
+			if(m_jit.getConfig().asmjitDiagnostics)
+			{
+				emitter->emitter.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateIntermediate);
+				emitter->emitter.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateAssembler);
+			}
 
-		emitter->codeHolder.setErrorHandler(m_errorHandler.get());
-		emitter->codeHolder.init(m_jit.getRuntime()->environment());
-		emitter->codeHolder.attach(&emitter->emitter);
+			emitter->codeHolder.setErrorHandler(m_errorHandler.get());
+			emitter->codeHolder.init(m_jit.getRuntime()->environment());
+			emitter->codeHolder.attach(&emitter->emitter);
+		};
+
+		initEmitter();
 
 		auto* b = m_jit.acquireBlockRuntimeData();
 
@@ -455,7 +460,23 @@ namespace dsp56k
 
 		m_generatingBlocks.insert(std::make_pair(_pc, b));
 
-		if(!emitter->block.emit(*b, this, _pc, m_jitCache, m_jit.getVolatileP(), m_jit.getLoops(), m_jit.getLoopEnds(), m_jit.getProfilingSupport()))
+		auto emitBlock = [&]()
+		{
+			return emitter->block.emit(*b, this, _pc, m_jitCache, m_jit.getVolatileP(), m_jit.getLoops(), m_jit.getLoopEnds(), m_jit.getProfilingSupport());
+		};
+
+		auto emitted = emitBlock();
+
+		if(!emitted && emitter->block.keepsLoopRegs())
+		{
+			emitter->reset(m_jit.getConfig(_pc));
+			emitter->block.disableKeepingLoopRegs();
+			initEmitter();
+			b->reset();
+			emitted = emitBlock();
+		}
+
+		if(!emitted)
 		{
 			LOG("FATAL: code generation failed for PC " << HEX(_pc));
 			m_jit.releaseBlockRuntimeData(b);

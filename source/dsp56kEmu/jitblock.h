@@ -106,6 +106,10 @@ namespace dsp56k
 
 		void reset(JitConfig&& _config);
 
+		// emit() keeps the registers of a loop from one iteration to the next. It fails if that is not possible
+		bool keepsLoopRegs() const { return m_keepLoopRegs; }
+		void disableKeepingLoopRegs() { m_keepLoopRegs = false; }
+
 		// Code for rare paths, reached through a branch and jumping back by itself. It is emitted once the block has
 		// ended with an unconditional exit, so the common path falls straight through without a taken branch.
 		void addColdCode(std::function<void()>&& _code) { m_coldCode.push_back(std::move(_code)); }
@@ -140,6 +144,8 @@ namespace dsp56k
 
 		JitConfig m_config;
 		JitBlockChain* m_chain = nullptr;
+
+		bool m_keepLoopRegs = true;
 
 		bool m_scratchLocked = false;
 		bool m_shiftLocked = false;

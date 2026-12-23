@@ -1,5 +1,7 @@
 #include "jitoptimizer.h"
 
+#include <set>
+
 #if defined(_WIN32) && defined(_DEBUG)
 #include "dsp56kBase/logging.h"
 #endif
@@ -296,6 +298,23 @@ namespace dsp56k
 		ConstMap constants;
 		LabelConstMap labelConstants;
 
+		// a label that is jumped back to is reached with other values than those in front of it
+		std::set<uint32_t> seenLabels, loopLabels;
+		for(auto* node = m_asm.firstNode(); node; node = node->next())
+		{
+			if(node->isLabel())
+				seenLabels.insert(node->as<asmjit::LabelNode>()->labelId());
+			else if(node->isInst() && isControlFlow(node))
+			{
+				const auto* inst = node->as<asmjit::InstNode>();
+				for(uint32_t i = 0; i < inst->opCount(); ++i)
+				{
+					if(inst->op(i).isLabel() && seenLabels.count(inst->op(i).id()))
+						loopLabels.insert(inst->op(i).id());
+				}
+			}
+		}
+
 		for(auto* node = m_asm.firstNode(); node;)
 		{
 			auto* next = node->next();
@@ -355,6 +374,10 @@ namespace dsp56k
 					// No branch targets this label — it's only reached via
 					// fall-through.  Preserve current constants.
 				}
+
+				if(loopLabels.count(labelId))
+					constants.clear();
+
 				node = next;
 				continue;
 			}

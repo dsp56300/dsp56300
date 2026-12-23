@@ -447,151 +447,161 @@ namespace dsp56k
 		auto loopBegin = m_asm.newNamedLabel("loopBegin");
 		m_asm.bind(loopBegin);
 
-		asmjit::BaseNode* cursorInsertIncreaseInstructionCount = m_asm.cursor();	// inserted later
-
 		uint32_t blockFlags = 0;
 
 		getInfo(info, dsp(), _pc, m_config, _cache, _volatileP, _loopStarts, _loopEnds, &m_opCycles);
 
 		const auto pcNext = _pc + info.memSize;
 
-		if(fastInterruptMode != JitOps::FastInterruptMode::Static && info.terminationReason != JitBlockInfo::TerminationReason::PopPC)
-		{
-			if(info.branchTarget == g_invalidAddress || info.branchIsConditional)
-			{
-				DspValue pc(*this, pcNext, DspValue::Immediate24);
-				m_dspRegPool.write(PoolReg::DspPC, pc);
-			}
-		}
-
-		TWord opA = 0;
-		TWord opB = 0;
-
-#if defined(_DEBUG)
-		std::string opDisasm;
-#endif
-
-		uint32_t opPC = 0;
-
-		uint32_t& ccrRead = info.ccrRead;
-		uint32_t& ccrWrite = info.ccrWrite;
-		uint32_t& ccrOverwrite = info.ccrOverwrite;
-
-		// counted up per instruction, so that we know how much of the block runs before each of them
-		_rt.m_encodedCycles = 0;
-
+		asmjit::BaseNode* cursorInsertIncreaseInstructionCount = nullptr;	// inserted later
+		asmjit::BaseNode* cursorAfterOps = nullptr;
 		TWord pMemSize = 0;
-		size_t opIndex = 0;
-		m_peripheralAccesses.clear();
 
-		while(pMemSize < info.memSize)
+		auto emitOps = [&]()
 		{
-			opPC = _pc + pMemSize;
+			cursorInsertIncreaseInstructionCount = m_asm.cursor();
 
-			const PeripheralAccess opStart{m_asm.cursor(), _rt.m_encodedInstructionCount, _rt.m_encodedCycles};
-			m_opAccessesPeripherals = false;
+			if(fastInterruptMode != JitOps::FastInterruptMode::Static && info.terminationReason != JitBlockInfo::TerminationReason::PopPC)
+			{
+				if(info.branchTarget == g_invalidAddress || info.branchIsConditional)
+				{
+					DspValue pc(*this, pcNext, DspValue::Immediate24);
+					m_dspRegPool.write(PoolReg::DspPC, pc);
+				}
+			}
 
-			m_dsp.memory().getOpcode(opPC, opA, opB);
+			TWord opA = 0;
+			TWord opB = 0;
 
 #if defined(_DEBUG)
-			m_dsp.disassembler().disassemble(opDisasm, opA, opB, 0, 0, 0);
-//			LOG(HEX(pc) << ": " << opDisasm);
-
-			{
-				Instruction instA, instB;
-				m_dsp.opcodes().getInstructionTypes(opA, instA, instB);
-				const auto& oi = g_opcodes[instA];
-
-				if(oi.flag(OpFlagRepImmediate) || oi.flag(OpFlagRepDynamic))
-				{
-					std::string repInst;
-					m_dsp.disassembler().disassemble(repInst, opB, 0, 0, 0, 0);
-					opDisasm += '\n' + repInst;
-//					LOG("REP:" << opDisasm);
-				}
-			}
-
-			dspAsm += opDisasm + '\n';
-			m_asm.comment(("DSPasm: " + opDisasm).c_str());
+			std::string opDisasm;
 #endif
 
-			if(_profilingSupport)
+			uint32_t opPC = 0;
+
+			uint32_t& ccrRead = info.ccrRead;
+			uint32_t& ccrWrite = info.ccrWrite;
+			uint32_t& ccrOverwrite = info.ccrOverwrite;
+
+			// counted up per instruction, so that we know how much of the block runs before each of them
+			_rt.m_encodedCycles = 0;
+			_rt.m_encodedInstructionCount = 0;
+
+			pMemSize = 0;
+			size_t opIndex = 0;
+			m_peripheralAccesses.clear();
+
+			while(pMemSize < info.memSize)
 			{
-				const auto labelBegin = m_asm.newLabel();
-				const auto labelEnd = m_asm.newLabel();
+				opPC = _pc + pMemSize;
 
-				m_asm.bind(labelBegin);
+				const PeripheralAccess opStart{m_asm.cursor(), _rt.m_encodedInstructionCount, _rt.m_encodedCycles};
+				m_opAccessesPeripherals = false;
 
-				const JitBlockRuntimeData::InstructionProfilingInfo pi{ opPC, opA, opB, 0, 1, labelBegin, labelEnd, 0, 0, std::string()};
-				profilingInfo.emplace_back(pi);
-			}
+				m_dsp.memory().getOpcode(opPC, opA, opB);
 
-			JitOps ops(*this, _rt, fastInterruptMode);
+#if defined(_DEBUG)
+				m_dsp.disassembler().disassemble(opDisasm, opA, opB, 0, 0, 0);
+	//			LOG(HEX(pc) << ": " << opDisasm);
 
-			/*	A call as the loop's last instruction: hardware retires the loop at fetch, so the
-				return address it pushes is already the loop start (or, on the last iteration, the
-				instruction after the loop). Emit that bookkeeping BEFORE the branch and make its
-				push take the PC register, rather than trying to rewrite the pushed entry after the
-				fact - the call's own frame would be sitting on top of the DO's by then.
-			*/
-			if(info.hasFlag(JitBlockInfo::Flags::BranchAtLoopEnd))
-			{
-				Instruction lastA, lastB;
-				m_dsp.opcodes().getInstructionTypes(opA, lastA, lastB);
-				const auto opLen = Opcodes::getOpcodeLength(opA, lastA, lastB);
-
-				if(pMemSize + opLen == info.memSize)
 				{
-					ops.emitLoopEndBeforeBranch(info.hasFlag(JitBlockInfo::Flags::IsLoopBodyBegin) != 0,
-						info.hasFlag(JitBlockInfo::Flags::IsLoopForever) != 0, _pc, opPC + opLen);
-					ops.setPushPCFromReg(true);
+					Instruction instA, instB;
+					m_dsp.opcodes().getInstructionTypes(opA, instA, instB);
+					const auto& oi = g_opcodes[instA];
+
+					if(oi.flag(OpFlagRepImmediate) || oi.flag(OpFlagRepDynamic))
+					{
+						std::string repInst;
+						m_dsp.disassembler().disassemble(repInst, opB, 0, 0, 0, 0);
+						opDisasm += '\n' + repInst;
+	//					LOG("REP:" << opDisasm);
+					}
 				}
+
+				dspAsm += opDisasm + '\n';
+				m_asm.comment(("DSPasm: " + opDisasm).c_str());
+#endif
+
+				if(_profilingSupport)
+				{
+					const auto labelBegin = m_asm.newLabel();
+					const auto labelEnd = m_asm.newLabel();
+
+					m_asm.bind(labelBegin);
+
+					const JitBlockRuntimeData::InstructionProfilingInfo pi{ opPC, opA, opB, 0, 1, labelBegin, labelEnd, 0, 0, std::string()};
+					profilingInfo.emplace_back(pi);
+				}
+
+				JitOps ops(*this, _rt, fastInterruptMode);
+
+				/*	A call as the loop's last instruction: hardware retires the loop at fetch, so the
+					return address it pushes is already the loop start (or, on the last iteration, the
+					instruction after the loop). Emit that bookkeeping BEFORE the branch and make its
+					push take the PC register, rather than trying to rewrite the pushed entry after the
+					fact - the call's own frame would be sitting on top of the DO's by then.
+				*/
+				if(info.hasFlag(JitBlockInfo::Flags::BranchAtLoopEnd))
+				{
+					Instruction lastA, lastB;
+					m_dsp.opcodes().getInstructionTypes(opA, lastA, lastB);
+					const auto opLen = Opcodes::getOpcodeLength(opA, lastA, lastB);
+
+					if(pMemSize + opLen == info.memSize)
+					{
+						ops.emitLoopEndBeforeBranch(info.hasFlag(JitBlockInfo::Flags::IsLoopBodyBegin) != 0,
+							info.hasFlag(JitBlockInfo::Flags::IsLoopForever) != 0, _pc, opPC + opLen);
+						ops.setPushPCFromReg(true);
+					}
+				}
+
+				if (m_config.splitOpsByNops)	m_asm.nop();
+				ops.emit(opPC, opA, opB);
+				if (m_config.splitOpsByNops)	m_asm.nop();
+
+				if (_profilingSupport)
+				{
+					auto& pi = profilingInfo.back();
+
+					pi.opLen = ops.getOpSize();
+
+					const auto& oi = g_opcodes[ops.getInstruction()];
+
+					if(oi.flag(OpFlagRepImmediate) || oi.flag(OpFlagRepDynamic))
+						pi.lineCount++;
+
+					m_asm.bind(pi.labelAfter);
+				}
+
+				blockFlags |= ops.getResultFlags();
+
+				if(m_opAccessesPeripherals)
+					m_peripheralAccesses.push_back(opStart);
+
+				_rt.m_singleOpWordA = opA;
+				_rt.m_singleOpWordB = opB;
+
+				pMemSize += ops.getOpSize();
+				++_rt.m_encodedInstructionCount;
+				_rt.m_encodedCycles += m_opCycles[opIndex++];
+
+				_rt.m_lastOpSize = ops.getOpSize();
+
+				ccrRead |= ops.getCCRRead();
+				const auto ccrW = ops.getCCRWritten();
+				const auto ccrO = ccrW & ~ccrRead;	// overwrites are writes that have no reads beforehand, i.e. any previous state is discarded
+
+				ccrWrite |= ccrW;
+				ccrOverwrite |= ccrO;
 			}
 
-			if (m_config.splitOpsByNops)	m_asm.nop();
-			ops.emit(opPC, opA, opB);
-			if (m_config.splitOpsByNops)	m_asm.nop();
+			assert(opIndex == m_opCycles.size());
+			assert(_rt.getEncodedCycleCount() >= _rt.getEncodedInstructionCount());
 
-			if (_profilingSupport)
-			{
-				auto& pi = profilingInfo.back();
+			cursorAfterOps = m_asm.cursor();
+		};
 
-				pi.opLen = ops.getOpSize();
-
-				const auto& oi = g_opcodes[ops.getInstruction()];
-
-				if(oi.flag(OpFlagRepImmediate) || oi.flag(OpFlagRepDynamic))
-					pi.lineCount++;
-
-				m_asm.bind(pi.labelAfter);
-			}
-
-			blockFlags |= ops.getResultFlags();
-
-			if(m_opAccessesPeripherals)
-				m_peripheralAccesses.push_back(opStart);
-
-			_rt.m_singleOpWordA = opA;
-			_rt.m_singleOpWordB = opB;
-
-			pMemSize += ops.getOpSize();
-			++_rt.m_encodedInstructionCount;
-			_rt.m_encodedCycles += m_opCycles[opIndex++];
-
-			_rt.m_lastOpSize = ops.getOpSize();
-
-			ccrRead |= ops.getCCRRead();
-			const auto ccrW = ops.getCCRWritten();
-			const auto ccrO = ccrW & ~ccrRead;	// overwrites are writes that have no reads beforehand, i.e. any previous state is discarded
-
-			ccrWrite |= ccrW;
-			ccrOverwrite |= ccrO;
-		}
-
-		assert(opIndex == m_opCycles.size());
-		assert(_rt.getEncodedCycleCount() >= _rt.getEncodedInstructionCount());
-
-		auto* const cursorAfterOps = m_asm.cursor();
+		emitOps();
 
 		if (info.terminationReason == JitBlockInfo::TerminationReason::PopPC)
 			blockFlags |= JitOps::PopPC;
@@ -707,24 +717,29 @@ namespace dsp56k
 			increaseCycleCount(asmjit::Imm(_cycles));
 		};
 
-		TWord countedInstructions = 0;
-		TWord countedCycles = 0;
-
-		for (const auto& access : m_peripheralAccesses)
+		auto emitCounts = [&]()
 		{
-			if(access.instructions == countedInstructions)
-				continue;
+			TWord countedInstructions = 0;
+			TWord countedCycles = 0;
 
-			addCounts(access.cursor, access.instructions - countedInstructions, access.cycles - countedCycles);
+			for (const auto& access : m_peripheralAccesses)
+			{
+				if(access.instructions == countedInstructions)
+					continue;
 
-			countedInstructions = access.instructions;
-			countedCycles = access.cycles;
-		}
+				addCounts(access.cursor, access.instructions - countedInstructions, access.cycles - countedCycles);
 
-		addCounts(m_peripheralAccesses.empty() ? cursorInsertIncreaseInstructionCount : cursorAfterOps,
-			_rt.getEncodedInstructionCount() - countedInstructions, _rt.getEncodedCycleCount() - countedCycles);
+				countedInstructions = access.instructions;
+				countedCycles = access.cycles;
+			}
 
-		m_asm.setCursor(m_asm.lastNode());
+			addCounts(m_peripheralAccesses.empty() ? cursorInsertIncreaseInstructionCount : cursorAfterOps,
+				_rt.getEncodedInstructionCount() - countedInstructions, _rt.getEncodedCycleCount() - countedCycles);
+
+			m_asm.setCursor(m_asm.lastNode());
+		};
+
+		emitCounts();
 
 		auto jumpIfLoop = [&](const asmjit::Label& _ifTrue, const JitReg32& _regPC, const JitReg32& _regLC, const JitReg32& _temp)
 		{
@@ -809,7 +824,7 @@ namespace dsp56k
 				m_asm.bind(l);
 		};
 
-		if(isLoopEnd)
+		auto emitLoopEnd = [&]()
 		{
 			auto pl = profileBegin("loop");
 
@@ -866,7 +881,108 @@ namespace dsp56k
 			m_dspRegPool.unlock(PoolReg::DspLC);
 
 			profileEnd(pl);
+		};
+
+		if(isLoopEnd)
+			emitLoopEnd();
+
+		// We skip to update dirty CCRs if we are running a loop and the loop has not yet ended.
+		// Be sure to not skip CCR updates if the loop itself reads the SR before it has written to it
+		const auto canSkipCcrInLoop = info.hasFlag(JitBlockInfo::Flags::WritesSRbeforeRead) || (info.readRegs & RegisterMask::SR) == RegisterMask::None;
+
+		bool loopRegsKept = false;
+
+#ifdef HAVE_ARM64
+		/*	The code up to here has run the first iteration of a loop and loaded the registers that the loop uses. Emit the
+			loop once more, starting with the registers where they are now, and iterate in that copy: it goes back to its start
+			without storing and loading them. The registers are stored when the loop is left, as nothing looks at them before.
+		*/
+		if(isLoopBody && !isLoopForever && m_keepLoopRegs && !_profilingSupport && !m_config.doLoopExitOnPendingInterrupt)
+		{
+			auto updateCcrInLoop = [&]()
+			{
+				if(canSkipCcrInLoop || !m_dspRegs.ccrDirtyFlags())
+					return;
+				JitOps op(*this, _rt, fastInterruptMode);
+				op.updateDirtyCCR(m_dspRegs.ccrDirtyFlags());
+			};
+
+			// jumps to _leave unless the loop goes on, which it does by jumping to _again if that is valid
+			auto leaveLoop = [&](const asmjit::Label& _leave, const asmjit::Label& _again, JitDspRegPool::State& _state)
+			{
+				const auto regPC = r32(m_dspRegPool.get(PoolReg::DspPC, true, false));
+				const auto regLC = r32(m_dspRegPool.get(PoolReg::DspLC, true, false));
+
+				if(!m_dspRegPool.getState(_state))
+					return false;
+
+				if(m_config.maxDoIterations)
+				{
+					m_asm.test_(regLC, asmjit::Imm(m_config.maxDoIterations-1));
+					m_asm.jz(_leave);
+				}
+
+				const RegGP temp(*this);
+				m_asm.mov(r32(temp), asmjit::Imm(pcFirst));
+				m_asm.cmp(regPC, r32(temp));
+				if(_again.isValid())
+					m_asm.jz(_again);
+				else
+					m_asm.jnz(_leave);
+				return true;
+			};
+
+			const auto loopTop = m_asm.newLabel();
+			const auto leaveFirst = m_asm.newLabel();
+			const auto loopExit = m_asm.newLabel();
+
+			JitDspRegPool::State first, again;
+
+			updateCcrInLoop();
+			const auto ccrDirtyFirst = m_dspRegs.ccrDirtyFlags();
+
+			if(!leaveLoop(leaveFirst, {}, first))
+				return false;
+
+			m_asm.bind(loopTop);
+			m_dspRegs.ccrDirtyFlags() = static_cast<CCRMask>(0);
+
+			emitOps();
+			emitCounts();
+			emitLoopEnd();
+			updateCcrInLoop();
+
+			// the usual case is that every register ends up where it was
+			JitDspRegPool::State end;
+			m_dspRegPool.get(PoolReg::DspPC, true, false);
+			m_dspRegPool.get(PoolReg::DspLC, true, false);
+
+			if(!m_dspRegPool.getState(end) || !JitDspRegPool::holdSameRegs(first, end) || m_dspRegs.ccrDirtyFlags() != ccrDirtyFirst)
+				return false;
+
+			const auto needsMoves = m_dspRegPool.moveRegs(end, first, true) != 0;
+
+			if(!leaveLoop(loopExit, needsMoves ? asmjit::Label() : loopTop, again))
+				return false;
+
+			if(needsMoves)
+			{
+				m_dspRegPool.moveRegs(again, first);
+				m_asm.jmp(loopTop);
+			}
+
+			m_asm.bind(loopExit);
+
+			addColdCode([this, first, again, leaveFirst, loopExit]()
+			{
+				m_asm.bind(leaveFirst);
+				m_dspRegPool.moveRegs(first, again);
+				m_asm.jmp(loopExit);
+			});
+
+			loopRegsKept = true;
 		}
+#endif
 
 		auto ccrDirty = m_dspRegs.ccrDirtyFlags();
 
@@ -893,11 +1009,7 @@ namespace dsp56k
 
 				asmjit::Label skipCCRupdate = m_asm.newLabel();
 
-				// We skip to update dirty CCRs if we are running a loop and the loop has not yet ended.
-				// Be sure to not skip CCR updates if the loop itself reads the SR before it has written to it
-				const auto writesSRbeforeRead = info.hasFlag(JitBlockInfo::Flags::WritesSRbeforeRead);
-				const auto readsSR = (info.readRegs & RegisterMask::SR) != RegisterMask::None;
-				if(isLoopBody && (writesSRbeforeRead || !readsSR))
+				if(isLoopBody && !loopRegsKept && canSkipCcrInLoop)
 				{
 					jumpIfLoop(skipCCRupdate, 
 						r32(m_dspRegPool.get(PoolReg::DspPC, true, false)), 
@@ -922,7 +1034,7 @@ namespace dsp56k
 
 		JitReg32 regPC;
 
-		if((child && childIsConditional) || isLoopBody)
+		if((child && childIsConditional) || (isLoopBody && !loopRegsKept))
 		{
 			regPC = r32(m_dspRegPool.get(PoolReg::DspPC, true, false));
 
@@ -939,7 +1051,7 @@ namespace dsp56k
 		JitReg32 regLC;
 		RegGP tempLC(*this, false);
 
-		if(isLoopBody && m_config.maxDoIterations)
+		if(isLoopBody && !loopRegsKept && m_config.maxDoIterations)
 		{
 			regLC = r32(m_dspRegPool.get(PoolReg::DspLC, true, false));
 
@@ -992,7 +1104,8 @@ namespace dsp56k
 
 		pm.end();
 
-		jumpIfLoop(loopBegin, regPC, regLC, regLC);
+		if(!loopRegsKept)
+			jumpIfLoop(loopBegin, regPC, regLC, regLC);
 
 		m_stack.popAll();
 
@@ -1132,6 +1245,7 @@ namespace dsp56k
 		m_gpPool.reset(g_regGPTemps);
 		m_dspRegs.reset();
 		m_dspRegPool.reset();
+		m_keepLoopRegs = true;
 		m_scratchLocked = false;
 		m_shiftLocked = false;
 		m_coldCode.clear();

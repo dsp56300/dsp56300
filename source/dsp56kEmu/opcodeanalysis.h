@@ -193,6 +193,10 @@ namespace dsp56k
 		case Register::X1X1:	return RegisterMask::X1;
 		case Register::Y0Y0:	return RegisterMask::Y0;
 		case Register::Y1Y1:	return RegisterMask::Y1;
+		case Register::X0X1:
+		case Register::X1X0:	return RegisterMask::X;
+		case Register::Y0Y1:
+		case Register::Y1Y0:	return RegisterMask::Y;
 
 		case Register::SR:		return RegisterMask::SR;
 		case Register::OMR:		return RegisterMask::OMR;
