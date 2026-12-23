@@ -107,7 +107,7 @@ namespace dsp56k
 			return false;
 
 		const auto& e = m_jitCache[_pc];
-		if (!e.block)
+		if (!e.block || Jit::checksModeChange(e.block->getInfo()))
 			return false;
 		return m_jitFuncs[_pc] == e.block->getFunc() || m_jitFuncs[_pc] == &funcRun;
 	}

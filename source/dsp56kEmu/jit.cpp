@@ -350,6 +350,27 @@ namespace dsp56k
 		checkModeChange();
 	}
 
+	bool Jit::checksModeChange([[maybe_unused]] const JitBlockInfo& _info)
+	{
+#ifdef HAVE_ARM64
+		constexpr auto others = static_cast<uint32_t>(JitBlockInfo::Flags::WritesPMemAtLoopEnd) | static_cast<uint32_t>(JitBlockInfo::Flags::WritesLA) | static_cast<uint32_t>(JitBlockInfo::Flags::LoopEndMoved);
+
+		// linked to the code that follows, which runs before the check
+		if(_info.terminationReason == JitBlockInfo::TerminationReason::ExistingCode || _info.terminationReason == JitBlockInfo::TerminationReason::VolatileP)
+			return false;
+
+		return !g_traceOps && _info.hasFlag(JitBlockInfo::Flags::ModeChange) && !(_info.flags & others) &&
+			_info.terminationReason != JitBlockInfo::TerminationReason::WritePMem && !_info.isFastInterrupt;
+#else
+		return false;
+#endif
+	}
+
+	void Jit::callCheckModeChange(JitDspPtr* _jit) noexcept
+	{
+		toJitPtr(_jit)->checkModeChange();
+	}
+
 	TJitFunc Jit::updateRunFunc(const JitCacheEntry& e)
 	{
 		const auto& i = e.block->getInfo();
@@ -365,7 +386,7 @@ namespace dsp56k
 		if(i.hasFlag(JitBlockInfo::Flags::WritesLA) || i.hasFlag(JitBlockInfo::Flags::LoopEndMoved))
 			return &funcRunCheckLoopEnd;
 
-		if(i.hasFlag(JitBlockInfo::Flags::ModeChange))
+		if(i.hasFlag(JitBlockInfo::Flags::ModeChange) && !checksModeChange(i))
 			return &funcRunCheckModeChange;
 
 		if constexpr(g_traceOps)

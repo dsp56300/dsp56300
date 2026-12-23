@@ -67,6 +67,10 @@ namespace dsp56k
 
 		static TJitFunc updateRunFunc(const JitCacheEntry& e);
 
+		// the code of the block calls callCheckModeChange when it is done, others are run by funcRunCheckModeChange
+		static bool checksModeChange(const JitBlockInfo& _info);
+		static void callCheckModeChange(JitDspPtr* _jit) noexcept;
+
 		auto* getRuntime() { return m_rt; }
 		auto& getRuntimeData() { return m_runtimeData; }
 		const auto& getVolatileP()  { return m_volatileP; }

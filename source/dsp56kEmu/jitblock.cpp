@@ -1154,8 +1154,7 @@ namespace dsp56k
 		}
 		else
 		{
-			// a mode change is handled by whoever called this block
-			jumpToNextBlock(isFastInterrupt || !_chain || info.hasFlag(JitBlockInfo::Flags::ModeChange));
+			jumpToNextBlock(isFastInterrupt || !_chain, Jit::checksModeChange(info));
 		}
 
 		profileEnd(lj);
@@ -1337,11 +1336,21 @@ namespace dsp56k
 		then jump to the block at the PC. The processor learns where a jump goes by the address of the jump, so every block
 		needs one of its own: a shared one is mispredicted most of the time.
 	*/
-	void JitBlock::jumpToNextBlock(const bool _return)
+	void JitBlock::jumpToNextBlock(const bool _return, [[maybe_unused]] const bool _checkModeChange/* = false*/)
 	{
 #ifdef HAVE_ARM64
 		if(!_return)
 		{
+			const auto returnAddress = JitReg64(30);
+
+			if(_checkModeChange)
+			{
+				m_asm.push(returnAddress);
+				m_asm.mov(r64(g_funcArgGPs[0]), regDspPtr);
+				m_asm.call(asmjit::func_as_ptr(&Jit::callCheckModeChange));
+				m_asm.pop(returnAddress);
+			}
+
 			const auto dspPtr = [this](const auto& _member, const size_t _size)
 			{
 				return Jitmem::makeRelativePtr(&_member, &m_dsp.regs(), regDspPtr, static_cast<uint32_t>(_size));
@@ -1370,10 +1379,8 @@ namespace dsp56k
 			m_asm.mov(arg0, regDspPtr);
 			m_asm.br(func);
 
-			addColdCode([this, somethingToDo, next, leave, arg0, func]()
+			addColdCode([this, somethingToDo, next, leave, arg0, func, returnAddress]()
 			{
-				const auto returnAddress = JitReg64(30);
-
 				m_asm.bind(somethingToDo);
 				m_asm.cbz(regPeriphFunc, leave);
 				m_asm.subs(r32(regBlockCounter), r32(regBlockCounter), asmjit::Imm(1));
