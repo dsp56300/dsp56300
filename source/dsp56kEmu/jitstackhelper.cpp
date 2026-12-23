@@ -284,7 +284,6 @@ namespace dsp56k
 
 	bool JitStackHelper::blockMustPreserve(const JitRegGP& _gp)
 	{
-#ifndef HAVE_ARM64
 		// saved once per batch by the trampoline, so a block neither has to preserve them nor loses
 		// them across its own popAll()
 		for (const auto& gp : g_trampolineSavedGPs)
@@ -292,7 +291,6 @@ namespace dsp56k
 			if(gp.equals(r64(_gp)))
 				return false;
 		}
-#endif
 		return isNonVolatile(_gp);
 	}
 

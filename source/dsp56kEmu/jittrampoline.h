@@ -11,6 +11,7 @@
 namespace dsp56k
 {
 	class DSP;
+	class JitEmitter;
 
 	class JitTrampoline
 	{
@@ -62,6 +63,9 @@ namespace dsp56k
 		void initCodeHolder(asmjit::CodeHolder& _codeHolder);
 		void generateExecLoopFunc();
 		void generateExecOneFunc();
+#ifdef HAVE_ARM64
+		void setMemRegs(JitEmitter& _asm) const;
+#endif
 
 		DSP& m_dsp;
 		asmjit::JitRuntime m_runtime;

@@ -1152,6 +1152,25 @@ namespace dsp56k
 
 		JitMemPtr ptr;
 
+#ifdef HAVE_ARM64
+		if(_area == MemArea_X || _area == MemArea_Y)
+		{
+			const auto* base = getMemAreaHostPtr(_area);
+			const auto& regBase = _area == MemArea_X ? regMemX : regMemY;
+
+			ptr = makeRelativePtr(hostPtr, base, regBase, 4);
+
+			if(isValid(ptr) && !(_supportIndexedAddressing && ptr.hasOffset()))
+			{
+				MemoryRef m(m_block);
+				m.reg = regBase;
+				m.baseAddr = base;
+				m.ptr = ptr;
+				return m;
+			}
+		}
+#endif
+
 		if(!_ref.isValid())
 		{
 			ptr = makeRelativePtr(hostPtr, &m_block.dsp().regs(), regDspPtr, 4);
