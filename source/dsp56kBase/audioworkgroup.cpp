@@ -3,10 +3,12 @@
 #include "logging.h"
 #include "threadtools.h"
 
+#include <limits>
 #include <mutex>
 
 #ifdef __APPLE__
 #	include <os/workgroup.h>
+#	include <sys/sysctl.h>
 #endif
 
 namespace dsp56k
@@ -47,13 +49,47 @@ namespace dsp56k
 #endif
 	}
 
+	uint32_t AudioWorkgroup::maxRealtimeThreads()
+	{
+		static const uint32_t result = []
+		{
+#ifdef __APPLE__
+			// measured with a synth with two DSPs: from here on, ordinary threads have fewer dropouts and need less power
+			int performanceCores = 0;
+			size_t size = sizeof(performanceCores);
+			if(sysctlbyname("hw.perflevel1.physicalcpu", &performanceCores, &size, nullptr, 0) == 0 &&	// there are other cores, too
+				sysctlbyname("hw.perflevel0.physicalcpu", &performanceCores, &size, nullptr, 0) == 0 && performanceCores > 0)
+				return static_cast<uint32_t>(performanceCores) * 4;
+#endif
+			return std::numeric_limits<uint32_t>::max();
+		}();
+		return result;
+	}
+
 	AudioWorkgroup::Member::Member(const bool _realtime) : m_realtime(_realtime)
 	{
+		if(m_realtime && s_realtimeMembers.fetch_add(1) == maxRealtimeThreads())
+			s_generation.fetch_add(1, std::memory_order_release);
 	}
 
 	AudioWorkgroup::Member::~Member()
 	{
+		if(m_realtime && s_realtimeMembers.fetch_sub(1) == maxRealtimeThreads() + 1)
+			s_generation.fetch_add(1, std::memory_order_release);
 		leave();
+	}
+
+	void AudioWorkgroup::Member::setCrowded(const bool _crowded)
+	{
+		if(_crowded == m_crowded)
+			return;
+
+		m_crowded = _crowded;
+
+		if(_crowded)
+			ThreadTools::leaveRealtime();
+		else
+			ThreadTools::setCurrentThreadPriority(ThreadPriority::Highest);
 	}
 
 	void AudioWorkgroup::Member::rejoin(const uint32_t _generation)
@@ -66,6 +102,16 @@ namespace dsp56k
 
 		if(__builtin_available(macOS 11.0, *))
 		{
+			std::atomic_thread_fence(std::memory_order_acquire);	// update() has seen the generation, now see what it stands for
+			if(s_realtimeMembers.load() > maxRealtimeThreads())
+			{
+				leave();
+				setCrowded(true);
+				return;
+			}
+
+			setCrowded(false);
+
 			void* workgroup;
 			int samplerate;
 			int blocksize;
