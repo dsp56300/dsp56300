@@ -18,8 +18,43 @@
 #	include <atomic>
 #endif
 
+#ifdef __APPLE__
+#	include <mach/mach.h>
+#	include <mach/mach_vm.h>
+#endif
+
 namespace dsp56k
 {
+#ifdef __APPLE__
+	uint8_t* mapCopies(const void* _block, const size_t _blockBytes, const size_t _count)
+	{
+		const auto task = mach_task_self();
+
+		mach_vm_address_t base = 0;
+		if(mach_vm_allocate(task, &base, _blockBytes * _count, VM_FLAGS_ANYWHERE) != KERN_SUCCESS)
+			return nullptr;
+
+		// without a block, the range stays what it is, zeroes
+		for(size_t i=0; _block && i<_count; ++i)
+		{
+			mach_vm_address_t target = base + i * _blockBytes;
+			vm_prot_t cur, max;
+			if(mach_vm_remap(task, &target, _blockBytes, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, task, reinterpret_cast<mach_vm_address_t>(_block), TRUE, &cur, &max, VM_INHERIT_DEFAULT) != KERN_SUCCESS)
+			{
+				LOG("Failed to map block " << i << " of " << _count);
+				unmapCopies(reinterpret_cast<void*>(base), _blockBytes * _count);
+				return nullptr;
+			}
+		}
+		return reinterpret_cast<uint8_t*>(base);
+	}
+
+	void unmapCopies(void* _addr, const size_t _byteSize)
+	{
+		mach_vm_deallocate(mach_task_self(), reinterpret_cast<mach_vm_address_t>(_addr), _byteSize);
+	}
+#endif
+
 	MmuHelper::~MmuHelper()
 	{
 		releaseAll();

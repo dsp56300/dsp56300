@@ -6,6 +6,13 @@
 
 namespace dsp56k
 {
+#ifdef __APPLE__
+	// An address range that starts as _count copies of a block, private to the caller: pages are shared until written.
+	// Every part is mapped once and the range released as a whole, replacing parts later triggers DEALLOC_GAP
+	uint8_t* mapCopies(const void* _block, size_t _blockBytes, size_t _count);
+	void unmapCopies(void* _addr, size_t _byteSize);
+#endif
+
 #ifdef __ANDROID__
 	class MmuHelper
 	{
