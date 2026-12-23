@@ -166,20 +166,32 @@ namespace dsp56k
 
 	void JitOps::limitField(const JitReg64& _dst, const JitReg64& _src, const int _shift, const int _bits)
 	{
-		// The value fits if its lower bits, sign extended, are the same value. If not, the limit is all ones or its
-		// inverse, by the sign
-		const auto maxValue = (1ull << (_bits - 1)) - 1;
-		const RegGP field(m_block);
+		m_ccrWritten |= CCR_L;
+		ccr_clearDirty(CCR_L);
+
+		const auto sr = m_dspRegs.getSR(JitDspRegs::ReadWrite);
+		const auto limited = m_asm.newLabel();
+		const auto done = m_asm.newLabel();
 		{
-			const RegScratch limit(m_block);
+			// the value fits if its lower bits, sign extended, are the same value
+			const RegScratch field(m_block);
 			m_asm.sbfx(r64(field), _src, asmjit::Imm(_shift), asmjit::Imm(_bits));
-			m_asm.asr(r64(limit), _src, asmjit::Imm(63));
-			m_asm.eor(r64(limit), r64(limit), asmjit::Imm(maxValue));
 			m_asm.cmp(r64(field), _src, asmjit::arm::asr(_shift));
-			m_asm.csel(_dst, r64(field), r64(limit), asmjit::arm::CondCode::kEqual);
+			m_asm.b(asmjit::arm::CondCode::kNE, limited);
 		}
-		ccr_update_ifNotZero(CCRB_L);
-		m_asm.and_(_dst, _dst, asmjit::Imm((1ull << _bits) - 1));
+		m_asm.ubfx(_dst, _src, asmjit::Imm(_shift), asmjit::Imm(_bits));
+		m_asm.bind(done);
+
+		// rarely needed: nothing that uses the value or SR has to wait for the test then
+		m_block.addColdCode([a = &m_asm, _dst, _src, _bits, sr, limited, done]()
+		{
+			a->bind(limited);
+			a->asr(_dst, _src, asmjit::Imm(63));
+			a->eor(_dst, _dst, asmjit::Imm((1ull << (_bits - 1)) - 1));	// the limit is all ones or its inverse, by the sign
+			a->and_(_dst, _dst, asmjit::Imm((1ull << _bits) - 1));
+			a->orr(sr, sr, asmjit::Imm(CCR_L));
+			a->jmp(done);
+		});
 	}
 
 	void JitOps::transferSaturation24(const JitReg64& _dst, const JitReg64& _src)
