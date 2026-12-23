@@ -122,8 +122,13 @@ namespace dsp56k
 		Jit::toJitPtr(_jit)->run(_pc);
 	}
 
-	Jit::Jit(DSP& _dsp) : m_dsp(_dsp), m_trampoline(_dsp), m_rt(new JitRuntime())
+	Jit::Jit(DSP& _dsp) : m_dsp(_dsp), m_trampoline(_dsp)
 	{
+		// Keep the code of all blocks in one place so that they can jump to each other directly. This reserves addresses only
+		asmjit::JitAllocator::CreateParams params;
+		params.blockSize = 16 * 1024 * 1024;
+		m_rt = new JitRuntime(&params);
+
 		m_blockCounts.init(_dsp.memory().sizeP(), 0);
 
 		m_emitters.reserve(16);

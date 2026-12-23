@@ -1246,6 +1246,8 @@ namespace dsp56k
 		m_dspRegs.reset();
 		m_dspRegPool.reset();
 		m_keepLoopRegs = true;
+		m_directJumps = true;
+		m_hasDirectJumps = false;
 		m_scratchLocked = false;
 		m_shiftLocked = false;
 		m_coldCode.clear();
@@ -1283,6 +1285,19 @@ namespace dsp56k
 
 	void JitBlock::jumpToChild(const JitBlockRuntimeData* _child, const JitCondCode _cc/* = JitCondCode::kMaxValue*/) const
 	{
+#ifdef HAVE_ARM64
+		if(m_directJumps)
+		{
+			m_hasDirectJumps = true;
+
+			const auto skip = m_asm.newLabel();
+			if(_cc != JitCondCode::kMaxValue)
+				m_asm.b(JitOps::reverseCC(_cc), skip);
+			m_asm.b(asmjit::Imm(asmjit::func_as_ptr(_child->getFunc())));
+			m_asm.bind(skip);
+			return;
+		}
+#endif
 		const auto tempReg = r64(g_funcArgGPs[1]);
 
 		auto initTemp = [this, &tempReg, &_child]
@@ -1319,6 +1334,14 @@ namespace dsp56k
 
 	void JitBlock::jumpToOneOf(const JitCondCode _ccTrue, const JitBlockRuntimeData* _childTrue, const JitBlockRuntimeData* _childFalse) const
 	{
+#ifdef HAVE_ARM64
+		if(m_directJumps)
+		{
+			jumpToChild(_childTrue, _ccTrue);
+			jumpToChild(_childFalse);
+			return;
+		}
+#endif
 		auto regTrue = getJumpTarget(r64(g_funcArgGPs[1]), _childTrue);
 		auto regFalse = getJumpTarget(r64(g_funcArgGPs[2]), _childFalse);
 

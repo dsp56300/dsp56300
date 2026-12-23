@@ -110,6 +110,10 @@ namespace dsp56k
 		bool keepsLoopRegs() const { return m_keepLoopRegs; }
 		void disableKeepingLoopRegs() { m_keepLoopRegs = false; }
 
+		// A direct jump only reaches children whose code is close, which is not known before the code of a block is placed
+		bool hasDirectJumps() const { return m_hasDirectJumps; }
+		void disableDirectJumps() { m_directJumps = false; }
+
 		// Code for rare paths, reached through a branch and jumping back by itself. It is emitted once the block has
 		// ended with an unconditional exit, so the common path falls straight through without a taken branch.
 		void addColdCode(std::function<void()>&& _code) { m_coldCode.push_back(std::move(_code)); }
@@ -146,6 +150,8 @@ namespace dsp56k
 		JitBlockChain* m_chain = nullptr;
 
 		bool m_keepLoopRegs = true;
+		bool m_directJumps = true;
+		mutable bool m_hasDirectJumps = false;
 
 		bool m_scratchLocked = false;
 		bool m_shiftLocked = false;

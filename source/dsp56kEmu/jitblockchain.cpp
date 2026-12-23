@@ -465,15 +465,27 @@ namespace dsp56k
 			return emitter->block.emit(*b, this, _pc, m_jitCache, m_jit.getVolatileP(), m_jit.getLoops(), m_jit.getLoopEnds(), m_jit.getProfilingSupport());
 		};
 
+		bool keepLoopRegs = true;
+		bool directJumps = true;
+
+		auto emitAgain = [&]()
+		{
+			emitter->reset(m_jit.getConfig(_pc));
+			if(!keepLoopRegs)
+				emitter->block.disableKeepingLoopRegs();
+			if(!directJumps)
+				emitter->block.disableDirectJumps();
+			initEmitter();
+			b->reset();
+			return emitBlock();
+		};
+
 		auto emitted = emitBlock();
 
 		if(!emitted && emitter->block.keepsLoopRegs())
 		{
-			emitter->reset(m_jit.getConfig(_pc));
-			emitter->block.disableKeepingLoopRegs();
-			initEmitter();
-			b->reset();
-			emitted = emitBlock();
+			keepLoopRegs = false;
+			emitted = emitAgain();
 		}
 
 		if(!emitted)
@@ -485,19 +497,31 @@ namespace dsp56k
 			return nullptr;
 		}
 
-		m_generatingBlocks.erase(_pc);
-
-		if(m_jit.getConfig().enableOptimizer)
-		{
-			JitOptimizer optimizer(emitter->emitter);
-			optimizer.optimize();
-		}
-
-		emitter->emitter.finalize();
-
 		TJitFunc func;
 
-		const auto err = m_jit.getRuntime()->add(&func, &emitter->codeHolder);
+		auto addCode = [&]()
+		{
+			if(m_jit.getConfig().enableOptimizer)
+			{
+				JitOptimizer optimizer(emitter->emitter);
+				optimizer.optimize();
+			}
+
+			emitter->emitter.finalize();
+
+			return m_jit.getRuntime()->add(&func, &emitter->codeHolder);
+		};
+
+		auto err = addCode();
+
+		if(err && emitter->block.hasDirectJumps())
+		{
+			directJumps = false;
+			if(emitAgain())
+				err = addCode();
+		}
+
+		m_generatingBlocks.erase(_pc);
 
 		if(err)
 		{
