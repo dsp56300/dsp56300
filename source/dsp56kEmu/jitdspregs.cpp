@@ -117,6 +117,7 @@ namespace dsp56k
 			if (moduloTest == 0)
 			{
 				m_asm.mov(mask, asmjit::Imm(0));
+				m_asm.mov(mod, asmjit::Imm(0));
 			}
 			else if (moduloTest <= 0x007fff)
 			{
@@ -134,10 +135,11 @@ namespace dsp56k
 			return;
 		}
 
-		// if the source is an M reg too we can copy the previously calculated values from the source
+		// if the source is another M reg we can copy the previously calculated values from the source. Bit instructions
+		// change an M reg in place and pass it as the source for itself, its values have to be calculated again
 		const auto dspReg = _src.getDspReg().dspReg();
 
-		if(dspReg >= DspM0 && dspReg <= DspM7)
+		if(!_src.isTemp() && dspReg >= DspM0 && dspReg <= DspM7 && dspReg != DspM0 + _agu)
 		{
 			const auto m = dspReg - DspM0;
 
@@ -199,7 +201,7 @@ namespace dsp56k
 
 		// zero modulo = bitreverse
 		m_asm.bind(isBitreverse);
-		m_asm.clr(mod);
+		m_asm.clr(mask);
 		m_asm.jmp(end);
 
 		// modulo

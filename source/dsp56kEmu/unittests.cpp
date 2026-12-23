@@ -87,6 +87,7 @@ namespace dsp56k
 		conditionCodes();
 		ccrGroundTruth();
 		halfRegisterThenWhole();
+		modifierBitChange();
 		aguModulo();
 		aguMultiWrapModulo();
 		aguBitreverse();
@@ -10202,6 +10203,31 @@ namespace dsp56k
 		execUntil(end);
 
 		verify(dsp.regs().x.var == 0x445566112233);
+	}
+
+	void UnitTests::modifierBitChange()
+	{
+		// mask and modulo have to follow an address modifier that is changed in place, or that is set to zero by a register
+		dsp.resetHW();
+		dsp.set_m(0, 0x00000f);
+		dsp.set_m(1, 0x00000f);
+		dsp.x0(TReg24(0));
+
+		TWord pc = 0x100;
+		pc = emitToMemory("bclr #$3,m0", pc);
+		pc = emitToMemory("move x0,m1", pc);
+		const auto end = pc;
+		emitToMemory("jmp $102", pc);
+
+		verify(end == 0x102);
+		dsp.setPC(0x100);
+		execUntil(end);
+
+		verify(dsp.regs().m[0].var == 7);
+		verify(dsp.regs().mMask[0] == 7);
+		verify(dsp.regs().mModulo[0] == 8);
+		verify(dsp.regs().m[1].var == 0);
+		verify(dsp.regs().mMask[1] == 0);
 	}
 
 	// Sixteen-bit Arithmetic mode EXTRACT/EXTRACTU/INSERT, both control word forms. Every expectation
