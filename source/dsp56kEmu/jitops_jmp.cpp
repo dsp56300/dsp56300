@@ -47,8 +47,7 @@ namespace dsp56k
 		const auto& clock = p->getEsaiClock();
 		const auto& status = p->getEsai().readStatusRegister();
 		const auto execPeripherals = _dsp->getExecPeripheralsFunc();
-		const auto& code = _dsp->getJitEntries()[_pcLoop];
-		const auto self = code;
+		const auto self = _dsp->getJitEntries()[_pcLoop];
 
 		auto isFlagSet = [&]
 		{
@@ -71,7 +70,7 @@ namespace dsp56k
 				return _pcNext;
 
 			// an interrupt is taken between two blocks, and a DMA transfer can have replaced the loop
-			if(i == maxPasses || _dsp->getInterruptFunc() != execPeripherals || code != self)
+			if(i == maxPasses || _dsp->getInterruptFunc() != execPeripherals || _dsp->getJitEntries()[_pcLoop] != self)
 				return _pcLoop;
 
 			_dsp->fastForward(1, _cycles);
