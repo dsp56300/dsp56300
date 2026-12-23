@@ -89,7 +89,19 @@ namespace dsp56k
 		TWord read(TWord _addr);
 		void write(TWord _addr, TWord _val);
 
-		uint32_t exec() noexcept;
+		// _clock is the instruction counter of the DSP
+		uint32_t exec(const uint64_t _clock) noexcept
+		{
+			if(!m_pinsEnabled || !m_cyclesPerFrame)
+				return g_maxPeripheralDelay;
+
+			const auto elapsed = _clock - m_lastFrameClock;
+
+			if(elapsed < m_cyclesPerFrame)
+				return static_cast<uint32_t>(m_cyclesPerFrame - elapsed);
+
+			return execFrame(_clock);
+		}
 
 		/**
 		 * The two clocks the frame rate is derived from: the DSP core clock the emulation counts in,
@@ -97,7 +109,11 @@ namespace dsp56k
 		 * and at what multiple of the sample rate, so the frame period follows from those alone -
 		 * it is not tied to whatever the audio interface happens to be doing.
 		 */
-		void setClocks(uint64_t _coreClockHz, uint32_t _aciClockHz);
+		void setClocks(const uint64_t _coreClockHz, const uint32_t _aciClockHz)
+		{
+			if(m_coreClockHz != _coreClockHz || m_aciClockHz != _aciClockHz)
+				updateClocks(_coreClockHz, _aciClockHz);
+		}
 
 		uint32_t getCyclesPerFrame() const				{ return m_cyclesPerFrame; }
 		uint32_t getSamplerate() const;
@@ -109,6 +125,8 @@ namespace dsp56k
 		static void setSymbols(class Disassembler& _disasm);
 
 	private:
+		uint32_t execFrame(uint64_t _clock) noexcept;
+		void updateClocks(uint64_t _coreClockHz, uint32_t _aciClockHz);
 		void resetTransmitter();
 		void transmitFrame();
 		void injectInterrupt() const;

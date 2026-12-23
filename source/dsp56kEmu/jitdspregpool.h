@@ -33,14 +33,9 @@ namespace dsp56k
 	// before it can meet the accumulator.
 	static constexpr uint32_t g_mpyProductShift = 1 + g_aluBitOffset;
 
-	// x64 gets that scale for free by folding it into the operand's sign extension, which already ends
-	// in a shift (see signextend24to64). aarch64 folds it into the accumulate instead - `add d, d, s,
-	// lsl #n` is one instruction either way - so there it must stay out of the operand.
-#ifdef HAVE_ARM64
-	static constexpr uint32_t g_mpyOperandShift = 0;
-#else
+	// That scale is free if it is folded into the operand's sign extension: on x64 it already ends in a shift (see
+	// signextend24to64), and aarch64 can multiply and accumulate in one instruction then.
 	static constexpr uint32_t g_mpyOperandShift = g_mpyProductShift;
-#endif
 
 	class DspValue;
 	class JitBlock;
@@ -96,6 +91,25 @@ namespace dsp56k
 		void releaseByFlags(DspRegFlags _flags);
 
 		void discard(PoolReg _reg);
+
+		// Where every DSP register is at one point of a block, to enter the same code again with its registers loaded
+		struct State
+		{
+			std::array<JitRegGP, DspCount> gps;
+			std::array<SpillReg, DspCount> xmms;
+			DspRegFlags written = DspRegFlags::None;
+
+			bool isUsed(const size_t _reg) const { return gps[_reg].isValid() || xmms[_reg].isValid(); }
+		};
+
+		// What is in registers now has to be there at run time from here on. Returns false if the pool is in a state that
+		// cannot be entered from elsewhere
+		bool getState(State& _state);
+		// true if a register that is in use was loaded or moved by code that a branch may have skipped
+		bool isLoadedConditionally() const;
+		static bool holdSameRegs(const State& _a, const State& _b);
+		// moves every register from where it is in _from to where it is in _to, returns the number of moves
+		size_t moveRegs(const State& _from, const State& _to, bool _countOnly = false) const;
 
 		JitBlock& getBlock() { return m_block; }
 
@@ -420,6 +434,9 @@ namespace dsp56k
 		};
 
 		std::array<SpillMove, DspCount> m_moveToXmmInstruction{};
+		std::array<asmjit::BaseNode*, DspCount> m_beforeLastMove{};	// where the last load or move of a register was emitted
+
+		void removeNode(asmjit::BaseNode* _node);
 
 		std::vector<PoolReg> m_availableTemps;
 		std::list<JitReg128> m_usedXmRegs;

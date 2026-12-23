@@ -163,13 +163,17 @@ namespace dsp56k
 		backingByteOffset += externalAreaSize * sizeof(TWord);
 
 		auto actualDspAddress = _externalMemAddress + externalAreaSize;
+
+		// the block is locked once, its 45 or so mappings would count as 180 MB of used memory
+		bool lock = true;
 		while(actualDspAddress < totalDspAreaSize)
 		{
 			auto size = std::min(totalDspAreaSize - actualDspAddress, invalidDspMemoryBlockSize);
 
-			const auto px = m_mmu.mapRegion(backingByteOffset, size * sizeof(TWord), hostPtrX);
-			const auto py = m_mmu.mapRegion(backingByteOffset, size * sizeof(TWord), hostPtrY);
-			const auto pp = m_mmu.mapRegion(backingByteOffset, size * sizeof(TWord), hostPtrP);
+			const auto px = m_mmu.mapRegion(backingByteOffset, size * sizeof(TWord), hostPtrX, lock);
+			const auto py = m_mmu.mapRegion(backingByteOffset, size * sizeof(TWord), hostPtrY, false);
+			const auto pp = m_mmu.mapRegion(backingByteOffset, size * sizeof(TWord), hostPtrP, false);
+			lock = false;
 
 			if(!px || !py || !pp)
 				return;

@@ -105,6 +105,8 @@ namespace  dsp56k
 		void dec();
 		void div();
 		void ccrGroundTruth();
+		void halfRegisterThenWhole();
+		void modifierBitChange();
 
 		void dmac();
 		void dmacMultiPrecision();

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cassert>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <vector>
@@ -35,7 +37,7 @@ namespace dsp56k
 		using ResizedCallback = std::function<void()>;
 
 		MmuArray() = default;
-		~MmuArray() = default;
+		~MmuArray() { clear(); }
 
 		MmuArray(const MmuArray&) = delete;
 		MmuArray& operator=(const MmuArray&) = delete;
@@ -63,9 +65,9 @@ namespace dsp56k
 
 			// On macOS, remapping sub-regions of an existing allocation triggers
 			// DEALLOC_GAP (EXC_GUARD SIGKILL) regardless of API used (mmap or
-			// mach_vm_map). Use fallback path until a working approach is found.
+			// mach_vm_map), so every block is mapped once, as a copy on write of the default block
 #ifdef __APPLE__
-			return initFallback();
+			return initCopies() || initFallback();
 #endif
 
 			// Try MMU path
@@ -196,7 +198,11 @@ namespace dsp56k
 		{
 			if (m_useMmu)
 			{
+#ifdef __APPLE__
+				freePages(m_ptr, m_size * sizeof(T));
+#else
 				m_mmu.releaseAll();
+#endif
 				m_ptr = nullptr;
 				m_size = 0;
 				m_blockIsPrivate.clear();
@@ -218,6 +224,30 @@ namespace dsp56k
 			return false;
 		}
 
+#ifdef __APPLE__
+		bool initCopies()
+		{
+			const auto blockBytes = m_blockSize * sizeof(T);
+			auto* block = static_cast<T*>(allocatePages(blockBytes));
+			if (!block)
+				return false;
+
+			m_fillFunc(block, m_blockSize);
+			const auto* bytes = static_cast<const uint8_t*>(static_cast<const void*>(block));
+			const bool isZero = std::all_of(bytes, bytes + blockBytes, [](const uint8_t _b) { return _b == 0; });
+			m_ptr = static_cast<T*>(isZero ? allocatePages(blockBytes * m_numBlocks) : mapCopies(block, blockBytes, m_numBlocks));
+			freePages(block, blockBytes);
+
+			if (!m_ptr)
+				return false;
+
+			m_size = m_numBlocks * m_blockSize;
+			m_blockIsPrivate.resize(m_numBlocks, false);
+			m_useMmu = true;
+			return true;
+		}
+#endif
+
 		bool ensureBlockMmu(size_t _index)
 		{
 			if (_index >= m_size)
@@ -227,6 +257,12 @@ namespace dsp56k
 
 			if (m_blockIsPrivate[blockIdx])
 				return false;
+
+#ifdef __APPLE__
+			// writing to it is what makes it private, see initCopies()
+			m_blockIsPrivate[blockIdx] = true;
+			return false;
+#endif
 
 			// Remap this block from the shared default page to its own private backing
 			const auto blockBytes = m_blockSize * sizeof(T);

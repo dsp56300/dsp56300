@@ -616,7 +616,50 @@ namespace dsp56k
 
 		AluRef d(m_block, ab, _accumulate, true);
 
+		bool rounderAdded = false;
+
 #ifdef HAVE_ARM64
+		if (_s1Shift == g_mpyProductShift && !(_s2.isImmediate() && !_negate && asmjit::Support::isPowerOf2(_s2.imm24())))
+		{
+			// The accumulator is needed last: add the constant that rounds to it instead of to the result
+			if (_round && m_block.getMode())
+			{
+				if (_accumulate)
+				{
+					const RegScratch rounder(m_block);
+					m_asm.mov(r64(rounder), asmjit::Imm(getRounder(*m_block.getMode())));
+					m_asm.add(d, d, r64(rounder));
+				}
+				else
+				{
+					m_asm.mov(d, asmjit::Imm(getRounder(*m_block.getMode())));
+				}
+				rounderAdded = true;
+			}
+
+			const RegScratch imm(m_block, _s2.isImmediate());
+			if (_s2.isImmediate())
+				m_asm.mov(r64(imm), asmjit::Imm(_s2.imm()));
+			const auto s2 = _s2.isImmediate() ? r64(imm) : r64(_s2);
+
+			if (_accumulate || rounderAdded)
+			{
+				if (_negate)
+					m_asm.msub(d, r64(_s1), s2, d);
+				else
+					m_asm.madd(d, r64(_s1), s2, d);
+			}
+			else if (_negate)
+				m_asm.mneg(d, r64(_s1), s2);
+			else
+				m_asm.mul(d, r64(_s1), s2);
+
+			_s2.release();
+		}
+		else
+		{
+		const auto remainingShift = g_mpyProductShift - _s1Shift;
+
 		if (_negate)
 		{
 			m_asm.smnegl(r64(_s1), r32(_s1), r32(_s2));
@@ -640,12 +683,13 @@ namespace dsp56k
 		{
 			aluSignextendTo64(d);
 			// fractional multiplication requires one post-shift; left-aligned the product is scaled here too
-			m_asm.add(d, d, r64(_s1), asmjit::arm::lsl(1 + g_aluBitOffset));
+			m_asm.add(d, d, r64(_s1), asmjit::arm::lsl(remainingShift));
 		}
 		else
 		{
 			// fractional multiplication requires one post-shift; left-aligned the product is scaled here too
-			m_asm.lsl(d, r64(_s1), asmjit::Imm(1 + g_aluBitOffset));
+			m_asm.lsl(d, r64(_s1), asmjit::Imm(remainingShift));
+		}
 		}
 #else
 		if(_s2.isImmediate())
@@ -744,7 +788,7 @@ namespace dsp56k
 		}
 		else
 		{
-			alu_rnd(ab, d, !_accumulate);
+			alu_rnd(ab, d, !_accumulate, rounderAdded);
 		}
 	}
 

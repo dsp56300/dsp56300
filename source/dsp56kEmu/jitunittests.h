@@ -50,6 +50,9 @@ namespace dsp56k
 		void agu_modulo2_build();
 		void agu_modulo2_verify();
 		
+		void agu_moduloEndOfMemory_build();
+		void agu_moduloEndOfMemory_verify();
+		
 		void transferSaturation_build();
 		void transferSaturation_verify();
 

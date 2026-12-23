@@ -46,6 +46,7 @@ namespace dsp56k
 	class Memory final
 	{
 		friend class Jitmem;
+		friend class JitTrampoline;
 
 		// _____________________________________________________________________________
 		// members

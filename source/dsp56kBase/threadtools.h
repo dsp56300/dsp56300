@@ -23,6 +23,9 @@ namespace dsp56k
 		// pass zeros if unknown to use conservative defaults. No-op on platforms other than macOS
 		static bool setCurrentThreadRealtimeParameters(int _samplerate, int _blocksize);
 
+		// The current thread stays important, but is scheduled like any other thread
+		static void leaveRealtime();
+
 		// Save/restore the calling thread's scheduling priority around a temporary boost. Only macOS
 		// implements this (boot must briefly join the DSP workers' QoS band to share the P-cores); the
 		// token is opaque and both calls are a no-op elsewhere. Restore with setCurrentThreadPriorityRaw.

@@ -223,6 +223,15 @@ namespace dsp56k
 		return false;
 	}
 
+	void ThreadTools::leaveRealtime()
+	{
+#ifdef __APPLE__
+		thread_standard_policy_data_t policy{};
+		thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_STANDARD_POLICY, reinterpret_cast<thread_policy_t>(&policy), THREAD_STANDARD_POLICY_COUNT);
+		pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
+	}
+
 	uint32_t ThreadTools::getCurrentThreadPriorityRaw()
 	{
 #ifdef __APPLE__

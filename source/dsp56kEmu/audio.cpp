@@ -12,14 +12,12 @@ namespace dsp56k
 		{
 			setReadRxCallback([this](uint64_t& _frameIndex, RxFrame& _values)
 			{
-				m_audioInputs.waitNotEmpty();
 				_values = m_audioInputs.pop_front();
 				++_frameIndex;
 			});
 
 			setWriteTxCallback([this](uint64_t& _frameIndex, const TxFrame& _values)
 			{
-				m_audioOutputs.waitNotFull();
 				m_audioOutputs.push_back(_values);
 				++_frameIndex;
 				(*m_callback.load(std::memory_order_acquire))(this);

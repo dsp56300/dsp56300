@@ -39,6 +39,7 @@ namespace dsp56k
 		runTest(&JitUnittests::agu_build, &JitUnittests::agu_verify);
 		runTest(&JitUnittests::agu_modulo_build, &JitUnittests::agu_modulo_verify);
 		runTest(&JitUnittests::agu_modulo2_build, &JitUnittests::agu_modulo2_verify);
+		runTest(&JitUnittests::agu_moduloEndOfMemory_build, &JitUnittests::agu_moduloEndOfMemory_verify);
 
 		runTest(&JitUnittests::transferSaturation_build, &JitUnittests::transferSaturation_verify);
 		transferSaturation48();
@@ -516,6 +517,28 @@ namespace dsp56k
 		verify(m_checks[5] == 0xb1);
 		verify(m_checks[6] == 0x91);
 		verify(m_checks[7] == 0x71);
+	}
+
+	void JitUnittests::agu_moduloEndOfMemory_build()
+	{
+		// R is not in the range of the modulo, the increment must not leave more than 24 bits in it
+		dsp.regs().r[0].var = 0xffffff;
+		dsp.set_m(0, 4);
+
+		// the short code for modulo addressing is only used if the mode of the block is known
+		static JitDspMode mode;
+		mode.initialize(dsp);
+		block->setMode(&mode);
+
+		DspValue temp(*block);
+
+		ops->updateAddressRegister(MMM_RnPlus, 0);
+		block->regs().getR(temp, 0);
+		block->mem().mov(m_checks[0], temp.get());
+	}
+	void JitUnittests::agu_moduloEndOfMemory_verify()
+	{
+		verify(m_checks[0] == 0);
 	}
 
 	void JitUnittests::transferSaturation_build()

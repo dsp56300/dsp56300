@@ -105,7 +105,13 @@ namespace dsp56k
 		};
 
 		Timers(IPeripherals& _peripherals, const TWord _vbaBase) : m_peripherals(_peripherals), m_vbaBase(_vbaBase) {}
-		uint32_t exec() noexcept;
+		uint32_t exec() noexcept
+		{
+			const auto diff = *m_dspInstructionCounter - m_lastClock;
+			if(diff < m_timerupdateInterval)
+				return toInstructions(m_timerupdateInterval - diff);
+			return execUpdate();
+		}
 		void execTimer(Timer& _t, uint32_t _index, uint32_t _cycles) const;
 
 		void writeTCSR(int _index, TWord _val);
@@ -166,6 +172,8 @@ namespace dsp56k
 		}
 
 		void injectInterrupt(TWord _vba, uint32_t _index) const;
+
+		uint32_t execUpdate() noexcept;
 
 		// The peripherals are scheduled in instructions, which take about three cycles each. A delay in cycles is cut to a
 		// quarter to call back early rather than late: an early call finds nothing to do yet and asks again

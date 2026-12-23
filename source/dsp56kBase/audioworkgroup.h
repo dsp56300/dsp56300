@@ -45,16 +45,23 @@ namespace dsp56k
 		private:
 			void rejoin(uint32_t _generation);
 			void leave();
+			void setCrowded(bool _crowded);
 
 			const bool m_realtime;
 			uint32_t m_generation = 0;
 			void* m_joined = nullptr;	// os_workgroup_t, retained while this thread is a member
 			int m_samplerate = 0;
 			int m_blocksize = 0;
+			bool m_crowded = false;
 			alignas(8) std::array<uint8_t, 64> m_token{};	// os_workgroup_join_token_s
 		};
 
 	private:
+		// macOS never moves realtime threads from busy performance cores to idle efficiency cores. With more of them than
+		// the performance cores can carry, all members continue as ordinary threads of high priority, which use all cores
+		static uint32_t maxRealtimeThreads();
+
 		static inline std::atomic<uint32_t> s_generation{0};
+		static inline std::atomic<uint32_t> s_realtimeMembers{0};
 	};
 }

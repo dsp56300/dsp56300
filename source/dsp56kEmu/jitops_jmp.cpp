@@ -2,6 +2,7 @@
 
 #include "jitops_jmp.inl"
 #include "dsp.h"
+#include "jitblockruntimedata.h"
 
 namespace dsp56k
 {
@@ -32,7 +33,65 @@ namespace dsp56k
 		skipToFrameSync(_dsp, p->getEssiClock().getRemainingInstructionsUntil<ExpectedValue>(flag));
 	}
 
+	/*	Runs a loop of one instruction that waits for a flag, pass by pass and in the order in which the block and the
+		trampoline do it: skip to the next slot, run the peripherals because the instruction reads one, test the flag, count
+		the instruction, run the peripherals because the block ended. Returns where the DSP continues, the last pass is
+		counted by the block. The number of passes is limited so that the thread can still be stopped
+	*/
+	template<bool ExpectedValue, TWord Bit>
+	TWord callDspWaitForEsaiFlag(DSP* _dsp, const TWord _pcLoop, const TWord _pcNext, const TWord _cycles)
+	{
+		constexpr uint32_t maxPasses = 32;
+
+		auto* p = static_cast<Peripherals56362*>(_dsp->getPeriph(0));  // NOLINT(cppcoreguidelines-pro-type-static-cast-downcast)
+		const auto& clock = p->getEsaiClock();
+		const auto& status = p->getEsai().readStatusRegister();
+		const auto execPeripherals = _dsp->getExecPeripheralsFunc();
+		const auto self = _dsp->getJitEntries()[_pcLoop];
+
+		auto isFlagSet = [&]
+		{
+			return bittest<TWord, Bit>(status) != 0;
+		};
+
+		auto runPeripherals = [&]
+		{
+			if(_dsp->getInterruptFunc() == execPeripherals && _dsp->getInstructionCounter() >= p->getTargetClock())
+				execPeripherals(_dsp);
+		};
+
+		for(uint32_t i=1;; ++i)
+		{
+			skipToFrameSync(_dsp, clock.getRemainingInstructionsUntil<ExpectedValue>(isFlagSet()));
+
+			runPeripherals();
+
+			if(isFlagSet() == ExpectedValue)
+				return _pcNext;
+
+			// an interrupt is taken between two blocks, and a DMA transfer can have replaced the loop
+			if(i == maxPasses || _dsp->getInterruptFunc() != execPeripherals || _dsp->getJitEntries()[_pcLoop] != self)
+				return _pcLoop;
+
+			_dsp->fastForward(1, _cycles);
+			runPeripherals();
+		}
+	}
+
 	using SkipToSlotFunc = void (*)(DSP*);
+	using WaitForFlagFunc = TWord (*)(DSP*, TWord, TWord, TWord);
+
+	template<bool ExpectedValue> WaitForFlagFunc esaiWaitForFlag(const TWord _bit)
+	{
+		switch(_bit)
+		{
+		case Esai::M_TFS:	return &callDspWaitForEsaiFlag<ExpectedValue, Esai::M_TFS>;
+		case Esai::M_RFS:	return &callDspWaitForEsaiFlag<ExpectedValue, Esai::M_RFS>;
+		case Esai::M_TDE:	return &callDspWaitForEsaiFlag<ExpectedValue, Esai::M_TDE>;
+		case Esai::M_RDF:	return &callDspWaitForEsaiFlag<ExpectedValue, Esai::M_RDF>;
+		default:			return nullptr;
+		}
+	}
 
 	template<bool ExpectedValue> SkipToSlotFunc esaiSkipToSlot(const TWord _bit)
 	{
@@ -63,13 +122,60 @@ namespace dsp56k
 		several cycles per instruction, many more than the code the clock measured its ratio on: after a restart of the
 		clock, a poll for the first received word ran past the slot by more than a slot and found an overrun
 	*/
-	template<Instruction Inst, ExpectedBitValue BitValue> void JitOps::serialStatusSpinloop(const TWord op, const bool _loopsToItself) const
+	template<Instruction Inst, ExpectedBitValue BitValue> bool JitOps::serialStatusSpinloop(const TWord op, const bool _loopsToItself)
 	{
 		if(!_loopsToItself)
-			return;
+			return false;
+
+		const auto addr = getFieldValue<Inst, Field_qqqqqq>(op) + 0xffff80;
+		const auto bit = getBit<Inst>(op);
 
 		// spinning while the bit is clear waits for it to be set
-		serialStatusSpin(getFieldValue<Inst, Field_qqqqqq>(op) + 0xffff80, getBit<Inst>(op), BitValue == BitClear);
+		constexpr auto waitForSet = BitValue == BitClear;
+
+		if(serialStatusSpinInLoop(addr, bit, waitForSet))
+			return true;
+
+		serialStatusSpin(addr, bit, waitForSet);
+		return false;
+	}
+
+	// returns true if nothing is left to do for the instruction
+	bool JitOps::serialStatusSpinInLoop(const TWord _addr, const TWord _bit, const bool _waitForSet)
+	{
+		// all DSP registers are in memory at the start of a block, and the interrupts are taken between two blocks
+		const auto& info = m_blockRuntimeData.getInfo();
+
+		if(m_pcCurrentOp != info.pc || info.terminationReason != JitBlockInfo::TerminationReason::Branch || m_blockRuntimeData.isFastInterrupt())
+			return false;
+
+		if(_addr != Esai::M_SAISR || !dynamic_cast<Peripherals56362*>(getBlock().dsp().getPeriph(0)))
+			return false;
+
+		const auto func = _waitForSet ? esaiWaitForFlag<true>(_bit) : esaiWaitForFlag<false>(_bit);
+
+		if(!func)
+			return false;
+
+		getOpWordB();	// is part of the instruction
+		m_block.onPeripheralAccess();
+
+		{
+			const FuncArg r0(m_block, 0);
+			const FuncArg r1(m_block, 1);
+			const FuncArg r2(m_block, 2);
+			const FuncArg r3(m_block, 3);
+
+			m_block.mem().makeDspPtr(r0);
+			m_asm.mov(r32(r1), asmjit::Imm(m_pcCurrentOp));
+			m_asm.mov(r32(r2), asmjit::Imm(m_pcCurrentOp + 2));
+			m_asm.mov(r32(r3), asmjit::Imm(calcCycles(m_pcCurrentOp)));
+			m_block.stack().call(asmjit::func_as_ptr(func));
+		}
+
+		const DSPReg pc(m_block, PoolReg::DspPC, false, true);
+		m_asm.mov(r32(pc), r32(regReturnVal));
+		return true;
 	}
 
 	void JitOps::serialStatusSpin(const TWord _addr, const TWord _bit, const bool _waitForSet) const
@@ -181,7 +287,8 @@ namespace dsp56k
 	void JitOps::op_Brclr_pp(const TWord op) { braIfBitTestMem<Brclr_pp, Bra, BitClear>(op); }
 	void JitOps::op_Brclr_qq(const TWord op)
 	{
-		serialStatusSpinloop<Brclr_qq, BitClear>(op, m_opWordB == 0);
+		if(serialStatusSpinloop<Brclr_qq, BitClear>(op, m_opWordB == 0))
+			return;
 		braIfBitTestMem<Brclr_qq, Bra, BitClear>(op);
 	}
 	void JitOps::op_Brclr_S(const TWord op) { braIfBitTestDDDDDD<Brclr_S, Bra, BitClear>(op); }
@@ -192,7 +299,8 @@ namespace dsp56k
 	void JitOps::op_Brset_pp(const TWord op) { braIfBitTestMem<Brset_pp, Bra, BitSet>(op); }
 	void JitOps::op_Brset_qq(const TWord op)
 	{
-		serialStatusSpinloop<Brset_qq, BitSet>(op, m_opWordB == 0);
+		if(serialStatusSpinloop<Brset_qq, BitSet>(op, m_opWordB == 0))
+			return;
 		braIfBitTestMem<Brset_qq, Bra, BitSet>(op);
 	}
 	void JitOps::op_Brset_S(const TWord op) { braIfBitTestDDDDDD<Brset_S, Bra, BitSet>(op); }
@@ -308,7 +416,8 @@ namespace dsp56k
 	void JitOps::op_Jclr_pp(const TWord op) { jumpIfBitTestMem<Jclr_pp, Jump, BitClear>(op); }
 	void JitOps::op_Jclr_qq(const TWord op)
 	{
-		serialStatusSpinloop<Jclr_qq, BitClear>(op, m_opWordB == m_pcCurrentOp);
+		if(serialStatusSpinloop<Jclr_qq, BitClear>(op, m_opWordB == m_pcCurrentOp))
+			return;
 		jumpIfBitTestMem<Jclr_qq, Jump, BitClear>(op);
 	}
 	void JitOps::op_Jclr_S(const TWord op) { jumpIfBitTestDDDDDD<Jclr_S, Jump, BitClear>(op); }
@@ -323,7 +432,8 @@ namespace dsp56k
 	void JitOps::op_Jset_pp(const TWord op) { jumpIfBitTestMem<Jset_pp, Jump, BitSet>(op); }
 	void JitOps::op_Jset_qq(const TWord op)
 	{
-		serialStatusSpinloop<Jclr_qq, BitSet>(op, m_opWordB == m_pcCurrentOp);
+		if(serialStatusSpinloop<Jclr_qq, BitSet>(op, m_opWordB == m_pcCurrentOp))
+			return;
 		jumpIfBitTestMem<Jset_qq, Jump, BitSet>(op);
 	}
 	void JitOps::op_Jset_S(const TWord op) { jumpIfBitTestDDDDDD<Jset_S, Jump, BitSet>(op); }

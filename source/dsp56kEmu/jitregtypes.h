@@ -21,11 +21,26 @@ namespace dsp56k
 
 	static constexpr JitReg128 g_nonVolatileXMMs[] = {JitReg128(8) , JitReg128(9) ,  JitReg128(10),  JitReg128(11), JitReg128(12), JitReg128(13), JitReg128(14), JitReg128(15)};
 
-	static constexpr JitRegGP g_dspPoolGps[] = { JitReg64(1), JitReg64(2), JitReg64(3), JitReg64(4), JitReg64(5), JitReg64(6), JitReg64(7), JitReg64(8), JitReg64(9), JitReg64(14), JitReg64(15), JitReg64(16), JitReg64(17)};
+	static constexpr JitRegGP g_dspPoolGps[] = { JitReg64(1), JitReg64(2), JitReg64(3), JitReg64(4), JitReg64(5), JitReg64(6), JitReg64(7), JitReg64(8), JitReg64(9), JitReg64(14), JitReg64(15), JitReg64(16), JitReg64(17),
+	/* saved by the trampoline */                  JitReg64(22), JitReg64(26), JitReg64(27), JitReg64(28)};
 
 	static constexpr auto regReturnVal = JitReg64(0);
 
 	static constexpr auto regDspPtr = JitReg64(20);
+
+	// The addresses of X and Y memory. They take three instructions each to load and nearly every memory access of the
+	// DSP needs one of them, so the trampoline sets them once
+	static constexpr auto regMemX = JitReg64(24);
+	static constexpr auto regMemY = JitReg64(25);
+
+	// Callee-saved GPs that blocks may treat as volatile, the trampoline saves them for all blocks that it runs.
+	// EVERY entry into a block must go through JitTrampoline for this and for the two addresses above to hold
+	// what the trampoline holds for the end of a block, see JitBlock::jumpToNextBlock. Blocks leave these alone
+	static constexpr auto regPeriphFunc = JitReg64(19);		// null if the block runs alone, see JitTrampoline::execOne
+	static constexpr auto regPtrTargetClock = JitReg64(21);
+	static constexpr auto regBlockCounter = JitReg64(23);
+
+	static constexpr JitReg64 g_trampolineSavedGPs[] = { JitReg64(22), JitReg64(26), JitReg64(27), JitReg64(28) };
 
 	// compared to X64, we use one additional temp because we do not have a fixed shift register, which leads to one additional temp register
 	static constexpr std::initializer_list<JitReg> g_regGPTemps = { JitReg64(10), JitReg64(11), JitReg64(12), JitReg64(13) };

@@ -50,11 +50,8 @@ namespace dsp56k
 		return m_hsr;
 	}
 
-	uint32_t HDI08::exec() noexcept
+	uint32_t HDI08::execTransfer() noexcept
 	{
-		if (!bittest(m_hpcr, HPCR_HEN)) 
-			return IPeripherals::MaxDelayCycles;
-
 		if (!m_waitServeRXInterrupt && !m_dataRX.empty() && (rxInterruptEnabled() || hasDmaReceiveTrigger()))
 		{
 			const auto clock = m_periph.getDSP().getInstructionCounter();

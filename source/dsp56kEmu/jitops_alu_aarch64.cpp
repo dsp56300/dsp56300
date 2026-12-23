@@ -126,17 +126,26 @@ namespace dsp56k
 		// The easiest way to check this is to shift back and compare if the initial alu value is identical ot the backshifted one
 		{
 			const RegScratch s(m_block);
-			aluSignextendTo64(s, alu);
-			if(_v)
-				m_asm.asr(s, s, _v->get());
+			if(_v || !g_leftAlignedAlu)
+			{
+				aluSignextendTo64(s, alu);
+				if(_v)
+					m_asm.asr(s, s, _v->get());
+				else
+					m_asm.asr(s, s, asmjit::Imm(_immediate));
+				m_asm.cmp(s, oldAlu.get());
+			}
 			else
-				m_asm.asr(s, s, asmjit::Imm(_immediate));
-			m_asm.cmp(s, oldAlu.get());
+			{
+				m_asm.cmp(oldAlu.get(), alu.get(), asmjit::arm::asr(_immediate));
+			}
+			m_asm.cset(s, asmjit::arm::CondCode::kNotZero);
+			ccr_vl_update(s);
 		}
 
-		ccr_vl_update_ifNotZero();
-
-		m_dspRegs.mask56(alu);
+		// left-aligned, the bits below the accumulator are zero before and after a shift to the left
+		if constexpr (!g_leftAlignedAlu)
+			m_dspRegs.mask56(alu);
 
 		ccr_dirty(_abDst, alu, static_cast<CCRMask>(CCR_E | CCR_N | CCR_U | CCR_Z));
 	}
@@ -208,6 +217,27 @@ namespace dsp56k
 	{
 		DspValue d(m_block);
 		getALU1(d, ab);
+
+		if(_shiftAmount.isImm24() && _shiftAmount.imm24() && _shiftAmount.imm24() < 32)
+		{
+			// C is the last bit that is shifted out. The result is positive and V is cleared: write C, V, Z and N at once
+			const RegGP c(m_block);
+			const RegScratch z(m_block);
+
+			m_asm.ubfx(r32(c), r32(d), asmjit::Imm(_shiftAmount.imm24() - 1), asmjit::Imm(1));
+			m_asm.lsr(r32(d), r32(d), asmjit::Imm(_shiftAmount.imm24()));
+			m_asm.cmp(r32(d), asmjit::Imm(0));
+			m_asm.cset(r32(z), asmjit::arm::CondCode::kZero);
+			m_asm.orr(r32(c), r32(c), r32(z), asmjit::arm::lsl(CCRB_Z));
+
+			static_assert(CCRB_C == 0 && CCRB_V == 1 && CCRB_Z == 2 && CCRB_N == 3);
+			ccr_clearDirty(static_cast<CCRMask>(CCR_C | CCR_V | CCR_Z | CCR_N));
+			m_asm.bfi(r32(m_dspRegs.getSR(JitDspRegs::ReadWrite)), r32(c), asmjit::Imm(CCRB_C), asmjit::Imm(4));
+
+			setALU1(ab, d);
+			return;
+		}
+
 		m_asm.lsl(r32(d), r32(d), asmjit::Imm(1));		// we need to preseve the carry bit to be able to copy it
 		if(_shiftAmount.isImm24())
 			m_asm.lsr(r32(d), r32(d), asmjit::Imm(_shiftAmount.imm24()));
@@ -225,7 +255,17 @@ namespace dsp56k
 		setALU1(ab, d);
 	}
 
-	void JitOps::alu_rnd(TWord ab, const JitReg64& d, const bool _needsSignextend/* = true*/)
+	uint64_t JitOps::getRounder(const JitDspMode& _mode)
+	{
+		uint64_t r = 0x800000ull << g_aluBitOffset;
+
+		if(_mode.testSR(SRB_S1))	r >>= 1;
+		if(_mode.testSR(SRB_S0))	r <<= 1;
+
+		return r;
+	}
+
+	void JitOps::alu_rnd(TWord ab, const JitReg64& d, const bool _needsSignextend/* = true*/, const bool _rounderAdded/* = false*/)
 	{
 		if(_needsSignextend)
 			aluSignextendTo64(d);
@@ -236,14 +276,33 @@ namespace dsp56k
 
 		if(mode)
 		{
-			uint64_t r = 0x800000ull << g_aluBitOffset;
+			const auto r = getRounder(*mode);
 
-			if(mode->testSR(SRB_S1))	r >>= 1;
-			if(mode->testSR(SRB_S0))	r <<= 1;
+			// the same as below, with masks that fit into the instructions
+			const auto mask = (r << 1) - 1;
 
-			m_asm.mov(rounder, asmjit::Imm(r));
+			if(!_rounderAdded)
+			{
+				m_asm.mov(rounder, asmjit::Imm(r));
+				m_asm.add(d, rounder.get());
+			}
+
+			if(mode->testSR(SRB_RM))
+			{
+				m_asm.and_(d, d, asmjit::Imm(~mask));
+			}
+			else
+			{
+				// both results at once, then select
+				m_asm.and_(rounder, d, asmjit::Imm(~((r << 1) | mask)));
+				m_asm.tst(d, asmjit::Imm(mask));
+				m_asm.and_(d, d, asmjit::Imm(~mask));
+				m_asm.csel(d, rounder.get(), d, asmjit::arm::CondCode::kZero);
+			}
+
+			ccr_dirty(ab, d, static_cast<CCRMask>(CCR_E | CCR_N | CCR_U | CCR_Z | CCR_V));
+			return;
 		}
-		else
 		{
 			m_asm.mov(rounder, asmjit::Imm(0x800000ull << g_aluBitOffset));
 
@@ -280,20 +339,12 @@ namespace dsp56k
 				}
 			};
 
-			if(mode)
-			{
-				if(!mode->testSR(SRB_RM))
-					noSM();
-			}
-			else
-			{
-				const auto skipNoScalingMode = m_asm.newLabel();
+			const auto skipNoScalingMode = m_asm.newLabel();
 
-				// if (!sr_test_noCache(SR_RM))
-				m_asm.tbnz(m_dspRegs.getSR(JitDspRegs::Read), asmjit::Imm(SRB_RM), skipNoScalingMode);
-				noSM();
-				m_asm.bind(skipNoScalingMode);
-			}
+			// if (!sr_test_noCache(SR_RM))
+			m_asm.tbnz(m_dspRegs.getSR(JitDspRegs::Read), asmjit::Imm(SRB_RM), skipNoScalingMode);
+			noSM();
+			m_asm.bind(skipNoScalingMode);
 
 			// all bits to the right of and including the rounding position are cleared.
 			// _alu.var&=~mask;

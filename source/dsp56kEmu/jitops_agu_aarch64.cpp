@@ -146,9 +146,11 @@ namespace dsp56k
 		const RegScratch scratch(m_block);
 		const auto p = r32(scratch);
 
+		// All bits that are set in M are set in its mask, too. Because of this, only an increment can leave the 24 bits of an
+		// address: at the end of memory, if R is not in the range of the modulo
 		if (!_addN)
 		{
-			m_asm.ands(p, _r, _mMask);
+			m_asm.tst(_r, _mMask);
 			m_asm.sub(p, _r, 1);
 			m_asm.add(_r, _r, _m);
 			m_asm.csel(_r, p, _r, asmjit::arm::CondCode::kNE);
@@ -156,8 +158,10 @@ namespace dsp56k
 		else
 		{
 			m_asm.sub(p, _r, _m);
+			m_asm.add(_r, _r, asmjit::Imm(1));
 			m_asm.tst(p, _mMask);
-			m_asm.csinc(_r, p, _r, asmjit::arm::CondCode::kZero);
+			m_asm.and_(_r, _r, asmjit::Imm(0xffffff));
+			m_asm.csel(_r, p, _r, asmjit::arm::CondCode::kZero);
 		}
 	}
 
@@ -187,16 +191,16 @@ namespace dsp56k
 
 		// if (r < lowerbound)
 		//     r += mod
-		m_asm.add(n, r, mod);
-		m_asm.cmp(r, lowerBound);
-		m_asm.csel(r, n, r, asmjit::arm::CondCode::kLT);
-
-		// if r > upperBound
+		// else if r > upperBound
 		//     r -= mod
-		m_asm.add(lowerBound, m);
-		m_asm.sub(n, r, mod);
+		// The first correction never ends above the upper bound, both results can be calculated at the same time
+		m_asm.add(n, r, mod);
+		m_asm.sub(mod, r, mod);
 		m_asm.cmp(r, lowerBound);
-		m_asm.csel(r, n, r, asmjit::arm::CondCode::kGT);
+		m_asm.add(lowerBound, m);
+		m_asm.csel(n, n, r, asmjit::arm::CondCode::kLT);
+		m_asm.cmp(r, lowerBound);
+		m_asm.csel(r, mod, n, asmjit::arm::CondCode::kGT);
 	}
 }
 #endif

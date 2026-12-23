@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <memory>
 
 #include "types.h"
@@ -66,6 +67,10 @@ namespace dsp56k
 
 		static TJitFunc updateRunFunc(const JitCacheEntry& e);
 
+		// the code of the block calls callCheckModeChange when it is done, others are run by funcRunCheckModeChange
+		static bool checksModeChange(const JitBlockInfo& _info);
+		static void callCheckModeChange(JitDspPtr* _jit) noexcept;
+
 		auto* getRuntime() { return m_rt; }
 		auto& getRuntimeData() { return m_runtimeData; }
 		const auto& getVolatileP()  { return m_volatileP; }
@@ -103,6 +108,9 @@ namespace dsp56k
 
 		void onFuncsResized(const JitBlockChain& _chain) const;
 
+		void onAddressOccupied(const TWord _pc)			{ m_blockCounts.ensureBlockForIndex(_pc); ++m_blockCounts[_pc]; }
+		void onAddressUnoccupied(const TWord _pc)		{ --m_blockCounts[_pc]; }
+
 		JitTrampoline& getTrampoline() { return m_trampoline; }
 
 	private:
@@ -121,6 +129,11 @@ namespace dsp56k
 
 		std::unordered_map<JitDspMode, std::unique_ptr<JitBlockChain>, DspModeHash> m_chains;
 		JitBlockChain* m_currentChain = nullptr;
+		TWord m_modeSR = 0;					// the registers that m_currentChain was chosen by
+		std::array<TWord, 8> m_modeM{};
+
+		// per P address, the number of chains that have a block there. A program that loads code writes to P memory all the time
+		MmuArray<uint16_t> m_blockCounts;
 
 		std::vector<TJitFunc> m_jitFuncs;
 		std::set<TWord> m_volatileP;
@@ -135,6 +148,7 @@ namespace dsp56k
 		JitConfig m_config;
 
 		size_t m_maxUsedPAddress = 0;
+		bool m_outsideMemory = false;
 
 		// the following data is accessed by JIT code at runtime, it NEEDS to be put last into this struct to be
 		// able to use ARM relative addressing, see member ordering in dsp.h

@@ -8,6 +8,8 @@
 
 #include "asmjit/core/jitruntime.h"
 
+#include <cstring>
+
 #define WAIT_FOR_PROFILER 0
 
 using namespace asmjit;
@@ -120,8 +122,15 @@ namespace dsp56k
 		Jit::toJitPtr(_jit)->run(_pc);
 	}
 
-	Jit::Jit(DSP& _dsp) : m_dsp(_dsp), m_trampoline(_dsp), m_rt(new JitRuntime())
+	Jit::Jit(DSP& _dsp) : m_dsp(_dsp), m_trampoline(_dsp)
 	{
+		// Keep the code of all blocks in one place so that they can jump to each other directly. This reserves addresses only
+		asmjit::JitAllocator::CreateParams params;
+		params.blockSize = 16 * 1024 * 1024;
+		m_rt = new JitRuntime(&params);
+
+		m_blockCounts.init(_dsp.memory().sizeP(), 0);
+
 		m_emitters.reserve(16);
 		m_blockRuntimeDatas.reserve(0x10000);
 
@@ -176,6 +185,18 @@ namespace dsp56k
 
 	void Jit::create(TWord _pc, bool _execute)
 	{
+		// There is no program to run, the DSP stays where it is as in an endless loop. The peripherals and with them the
+		// audio threads go on
+		if(_pc >= m_dsp.memory().sizeP())
+		{
+			if(!m_outsideMemory)
+				LOG("Program left the memory, PC=" << HEX(_pc));
+			m_outsideMemory = true;
+			const auto cycles = std::max(1u, m_dsp.getRemainingPeripheralsCycles());
+			m_dsp.fastForward(cycles, cycles);
+			return;
+		}
+
 		m_currentChain->create(_pc, _execute);
 	}
 
@@ -259,8 +280,11 @@ namespace dsp56k
 	{
 		m_dsp.memory().forEachAlias(_offset, [this](const TWord _addr)
 		{
-			for (auto& it : m_chains)
-				it.second->notifyPMemWrite(_addr, it.second.get() == m_currentChain);
+			if(_addr < m_blockCounts.size() && m_blockCounts[_addr])
+				destroy(_addr);
+
+			if(m_currentChain)
+				m_currentChain->setMaxUsedPAddress(_addr);
 
 			m_maxUsedPAddress = std::max(m_maxUsedPAddress, static_cast<size_t>(_addr));
 		});
@@ -326,6 +350,27 @@ namespace dsp56k
 		checkModeChange();
 	}
 
+	bool Jit::checksModeChange([[maybe_unused]] const JitBlockInfo& _info)
+	{
+#ifdef HAVE_ARM64
+		constexpr auto others = static_cast<uint32_t>(JitBlockInfo::Flags::WritesPMemAtLoopEnd) | static_cast<uint32_t>(JitBlockInfo::Flags::WritesLA) | static_cast<uint32_t>(JitBlockInfo::Flags::LoopEndMoved);
+
+		// linked to the code that follows, which runs before the check
+		if(_info.terminationReason == JitBlockInfo::TerminationReason::ExistingCode || _info.terminationReason == JitBlockInfo::TerminationReason::VolatileP)
+			return false;
+
+		return !g_traceOps && _info.hasFlag(JitBlockInfo::Flags::ModeChange) && !(_info.flags & others) &&
+			_info.terminationReason != JitBlockInfo::TerminationReason::WritePMem && !_info.isFastInterrupt;
+#else
+		return false;
+#endif
+	}
+
+	void Jit::callCheckModeChange(JitDspPtr* _jit) noexcept
+	{
+		toJitPtr(_jit)->checkModeChange();
+	}
+
 	TJitFunc Jit::updateRunFunc(const JitCacheEntry& e)
 	{
 		const auto& i = e.block->getInfo();
@@ -341,7 +386,7 @@ namespace dsp56k
 		if(i.hasFlag(JitBlockInfo::Flags::WritesLA) || i.hasFlag(JitBlockInfo::Flags::LoopEndMoved))
 			return &funcRunCheckLoopEnd;
 
-		if(i.hasFlag(JitBlockInfo::Flags::ModeChange))
+		if(i.hasFlag(JitBlockInfo::Flags::ModeChange) && !checksModeChange(i))
 			return &funcRunCheckModeChange;
 
 		if constexpr(g_traceOps)
@@ -362,17 +407,8 @@ namespace dsp56k
 			return;
 
 		// see JitConfig::trackVolatilePMemory
-		if (m_config.trackVolatilePMemory)
-		{
-			for (const auto& it : m_chains)
-			{
-				if (it.second->getBlock(pMemWriteAddr))
-				{
-					m_volatileP.insert(pMemWriteAddr);
-					break;
-				}
-			}
-		}
+		if (m_config.trackVolatilePMemory && pMemWriteAddr < m_blockCounts.size() && m_blockCounts[pMemWriteAddr])
+			m_volatileP.insert(pMemWriteAddr);
 
 		notifyProgramMemWrite(pMemWriteAddr);
 		m_dsp.notifyProgramMemWrite(pMemWriteAddr);
@@ -446,6 +482,18 @@ namespace dsp56k
 
 	void Jit::checkModeChange() noexcept
 	{
+		// Every long interrupt and its return come here, and few of them change anything
+		const auto& regs = dsp().regs();
+		const auto sr = static_cast<TWord>(regs.sr.var) & JitDspMode::SrModeChangeRelevantBits;
+
+		static_assert(sizeof(regs.m) == sizeof(m_modeM));
+
+		if(m_currentChain && sr == m_modeSR && !memcmp(&regs.m, &m_modeM, sizeof(m_modeM)))
+			return;
+
+		m_modeSR = sr;
+		memcpy(&m_modeM, &regs.m, sizeof(m_modeM));
+
 		JitDspMode mode;
 
 		mode.initialize(dsp());

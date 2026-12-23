@@ -86,6 +86,8 @@ namespace dsp56k
 	{
 		conditionCodes();
 		ccrGroundTruth();
+		halfRegisterThenWhole();
+		modifierBitChange();
 		aguModulo();
 		aguMultiWrapModulo();
 		aguBitreverse();
@@ -10181,6 +10183,51 @@ namespace dsp56k
 		execUntil(finalPC);
 
 		verify(dsp.aluA().var == 0x00000003000000);	// 3 adds total
+	}
+
+	// Found by running random programs with and without translation
+	void UnitTests::halfRegisterThenWhole()
+	{
+		// a half of X that is written has to survive if all of X is read before it is stored
+		dsp.resetHW();
+		dsp.regs().x.var = 0x445566000000;
+
+		TWord pc = 0x100;
+		pc = emitToMemory("move #>$112233,x0", pc);
+		pc = emitToMemory("adc x,a", pc);
+		const auto end = pc;
+		emitToMemory("jmp $103", pc);
+
+		verify(end == 0x103);
+		dsp.setPC(0x100);
+		execUntil(end);
+
+		verify(dsp.regs().x.var == 0x445566112233);
+	}
+
+	void UnitTests::modifierBitChange()
+	{
+		// mask and modulo have to follow an address modifier that is changed in place, or that is set to zero by a register
+		dsp.resetHW();
+		dsp.set_m(0, 0x00000f);
+		dsp.set_m(1, 0x00000f);
+		dsp.x0(TReg24(0));
+
+		TWord pc = 0x100;
+		pc = emitToMemory("bclr #$3,m0", pc);
+		pc = emitToMemory("move x0,m1", pc);
+		const auto end = pc;
+		emitToMemory("jmp $102", pc);
+
+		verify(end == 0x102);
+		dsp.setPC(0x100);
+		execUntil(end);
+
+		verify(dsp.regs().m[0].var == 7);
+		verify(dsp.regs().mMask[0] == 7);
+		verify(dsp.regs().mModulo[0] == 8);
+		verify(dsp.regs().m[1].var == 0);
+		verify(dsp.regs().mMask[1] == 0);
 	}
 
 	// Sixteen-bit Arithmetic mode EXTRACT/EXTRACTU/INSERT, both control word forms. Every expectation

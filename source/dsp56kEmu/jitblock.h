@@ -106,6 +106,14 @@ namespace dsp56k
 
 		void reset(JitConfig&& _config);
 
+		// emit() keeps the registers of a loop from one iteration to the next. It fails if that is not possible
+		bool keepsLoopRegs() const { return m_keepLoopRegs; }
+		void disableKeepingLoopRegs() { m_keepLoopRegs = false; }
+
+		// A direct jump only reaches children whose code is close, which is not known before the code of a block is placed
+		bool hasDirectJumps() const { return m_hasDirectJumps; }
+		void disableDirectJumps() { m_directJumps = false; }
+
 		// Code for rare paths, reached through a branch and jumping back by itself. It is emitted once the block has
 		// ended with an unconditional exit, so the common path falls straight through without a taken branch.
 		void addColdCode(std::function<void()>&& _code) { m_coldCode.push_back(std::move(_code)); }
@@ -124,6 +132,7 @@ namespace dsp56k
 		JitReg64 getJumpTarget(const JitReg64& _dst, const JitBlockRuntimeData* _child) const;
 
 		void jumpToChild(const JitBlockRuntimeData* _child, JitCondCode _cc = JitCondCode::kMaxValue) const;
+		void jumpToNextBlock(bool _return, bool _checkModeChange = false);
 		void jumpToOneOf(JitCondCode _ccTrue, const JitBlockRuntimeData* _childTrue, const JitBlockRuntimeData* _childFalse) const;
 
 		JitRuntimeData& m_runtimeData;
@@ -140,6 +149,10 @@ namespace dsp56k
 
 		JitConfig m_config;
 		JitBlockChain* m_chain = nullptr;
+
+		bool m_keepLoopRegs = true;
+		bool m_directJumps = true;
+		mutable bool m_hasDirectJumps = false;
 
 		bool m_scratchLocked = false;
 		bool m_shiftLocked = false;

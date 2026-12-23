@@ -9,15 +9,10 @@
 namespace dsp56k
 {
 #ifdef HAVE_ARM64
-	constexpr auto g_ptrDSP = JitReg64(22);
-	constexpr auto g_counter = JitReg64(23);
-	constexpr auto g_ptrJitEntries = JitReg64(24);
-	constexpr auto g_ptrPC = JitReg64(25);
-	constexpr auto g_ptrInterruptFunc = JitReg64(26);
+	constexpr auto g_counter = regBlockCounter;
 	// hoisted constants for the inlined "is a peripheral due" test
-	constexpr auto g_periphFunc = JitReg64(19);
-	constexpr auto g_ptrTargetClock = JitReg64(21);
-	constexpr auto g_ptrInstructions = JitReg64(27);
+	constexpr auto g_periphFunc = regPeriphFunc;
+	constexpr auto g_ptrTargetClock = regPtrTargetClock;
 #else
 	constexpr auto g_ptrDSP = asmjit::x86::r12;
 	constexpr auto g_counter = asmjit::x86::r13;
@@ -28,11 +23,44 @@ namespace dsp56k
 
 	constexpr auto g_funcToCall = g_funcArgGPs[2];
 
+	static_assert(!g_counter.equals(regDspPtr));
+#ifndef HAVE_ARM64
 	static_assert(!g_ptrInterruptFunc.equals(regDspPtr));
 	static_assert(!g_ptrDSP.equals(regDspPtr));
-	static_assert(!g_counter.equals(regDspPtr));
 	static_assert(!g_ptrJitEntries.equals(regDspPtr));
 	static_assert(!g_ptrPC.equals(regDspPtr));
+#endif
+
+#ifdef HAVE_ARM64
+	// what blocks rely on or change, and the return address
+	constexpr JitReg64 g_blockRegs[] = { regDspPtr, regMemX, regMemY, g_trampolineSavedGPs[0], g_trampolineSavedGPs[1], g_trampolineSavedGPs[2], g_trampolineSavedGPs[3], JitReg64(30) };
+
+	static_assert(std::size(g_trampolineSavedGPs) == 4);
+
+	static void saveBlockRegs(JitEmitter& _asm)
+	{
+		constexpr auto sp = asmjit::a64::regs::sp;
+		_asm.stp(g_blockRegs[0], g_blockRegs[1], asmjit::a64::ptr_pre(sp, -64));
+		_asm.stp(g_blockRegs[2], g_blockRegs[3], asmjit::a64::ptr(sp, 16));
+		_asm.stp(g_blockRegs[4], g_blockRegs[5], asmjit::a64::ptr(sp, 32));
+		_asm.stp(g_blockRegs[6], g_blockRegs[7], asmjit::a64::ptr(sp, 48));
+	}
+
+	static void restoreBlockRegs(JitEmitter& _asm)
+	{
+		constexpr auto sp = asmjit::a64::regs::sp;
+		_asm.ldp(g_blockRegs[2], g_blockRegs[3], asmjit::a64::ptr(sp, 16));
+		_asm.ldp(g_blockRegs[4], g_blockRegs[5], asmjit::a64::ptr(sp, 32));
+		_asm.ldp(g_blockRegs[6], g_blockRegs[7], asmjit::a64::ptr(sp, 48));
+		_asm.ldp(g_blockRegs[0], g_blockRegs[1], asmjit::a64::ptr_post(sp, 64));
+	}
+
+	void JitTrampoline::setMemRegs(JitEmitter& _asm) const
+	{
+		_asm.mov(regMemX, asmjit::Imm(m_dsp.memory().x));
+		_asm.mov(regMemY, asmjit::Imm(m_dsp.memory().y));
+	}
+#endif
 
 	JitTrampoline::JitTrampoline(DSP& _dsp) : m_dsp(_dsp)
 	{
@@ -79,26 +107,17 @@ namespace dsp56k
 		m_asm.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateAssembler);
 
 #ifdef HAVE_ARM64
-		// fill nonvolatile registers with pointers that we need
-		m_asm.push(r64(g_ptrDSP));
+		// nonvolatile registers that we or the blocks need
+		saveBlockRegs(m_asm);
 		m_asm.push(r64(g_counter));
-		m_asm.push(r64(regDspPtr));
-		m_asm.push(r64(g_ptrJitEntries));
-		m_asm.push(r64(g_ptrInterruptFunc));
-		m_asm.push(r64(g_ptrPC));
 		m_asm.push(r64(g_periphFunc));
 		m_asm.push(r64(g_ptrTargetClock));
-		m_asm.push(r64(g_ptrInstructions));
 #else
 		// regDspPtr survives the whole loop: no block uses it and C++ callees preserve it. Everything
 		// else we need would be destroyed by a block now, so it lives in our own frame instead.
 		m_asm.push(r64(regDspPtr));
 		for (const auto& gp : g_trampolineSavedGPs)
 			m_asm.push(r64(gp));
-#endif
-
-#ifdef HAVE_ARM64
-		m_asm.push(asmjit::a64::regs::x30);
 #endif
 
 #ifndef HAVE_ARM64
@@ -126,16 +145,17 @@ namespace dsp56k
 		const auto argCounter = r32(g_funcArgGPs[1]);
 
 #ifdef HAVE_ARM64
-		m_asm.mov(r64(g_ptrDSP), argDspPtr);
 		m_asm.mov(r32(g_counter), argCounter);
 #else
 		m_asm.mov(asmjit::x86::ptr(asmjit::x86::regs::rsp, g_slotDsp, 8), argDspPtr);
 		m_asm.mov(asmjit::x86::ptr(asmjit::x86::regs::rsp, g_slotCounter, 4), argCounter);
 #endif
 
+#ifndef HAVE_ARM64
 		m_asm.lea_(g_ptrJitEntries   , argDspPtr, &m_dsp.getJitEntries(), &m_dsp);
 		m_asm.lea_(g_ptrInterruptFunc, argDspPtr, &m_dsp.getInterruptFunc(), &m_dsp);
 		m_asm.lea_(g_ptrPC           , argDspPtr, &m_dsp.regs().pc.var, &m_dsp);
+#endif
 
 		// Constants for the inlined peripherals test. perif[0] is an IPeripherals* const and
 		// m_execPeripheralsFunc never changes after construction, so both are fixed here.
@@ -145,14 +165,19 @@ namespace dsp56k
 #ifdef HAVE_ARM64
 		m_asm.mov(g_periphFunc, asmjit::Imm(periphFunc));
 		m_asm.mov(g_ptrTargetClock, asmjit::Imm(targetClock));
-		m_asm.mov(g_ptrInstructions, asmjit::Imm(&m_dsp.getInstructionCounter()));
+		setMemRegs(m_asm);
 #endif
 
 		const auto ptrDspRegs = Jitmem::makeRelativePtr(&m_dsp.regs(), &m_dsp, argDspPtr, 8);
 		assert(ptrDspRegs.offset());
 
 #ifdef HAVE_ARM64
-		m_asm.add(regDspPtr, g_ptrDSP, ptrDspRegs.offset());
+		m_asm.add(regDspPtr, argDspPtr, ptrDspRegs.offset());
+
+		const auto makeDspPtr = [&](const auto& _member, const size_t _size)
+		{
+			return Jitmem::makeRelativePtr(&_member, &m_dsp.regs(), regDspPtr, _size);
+		};
 #else
 		m_asm.lea(regDspPtr, ptrDspRegs);
 #endif
@@ -183,20 +208,20 @@ namespace dsp56k
 			const auto lCallInt = m_asm.newLabel();
 			const auto lSkipInt = m_asm.newLabel();
 
-			m_asm.ldr(g_funcToCall, Jitmem::makePtr(g_ptrInterruptFunc, 8));
+			m_asm.ldr(g_funcToCall, makeDspPtr(m_dsp.getInterruptFunc(), 8));
 			m_asm.cmp(g_funcToCall, g_periphFunc);
 			m_asm.b(asmjit::arm::CondCode::kNE, lCallInt);
 			m_asm.ldr(r64(g_funcArgGPs[0]), Jitmem::makePtr(g_ptrTargetClock, 8));
-			m_asm.ldr(r64(g_funcArgGPs[1]), Jitmem::makePtr(g_ptrInstructions, 8));
+			m_asm.ldr(r64(g_funcArgGPs[1]), makeDspPtr(m_dsp.getInstructionCounter(), 8));
 			m_asm.cmp(r64(g_funcArgGPs[0]), r64(g_funcArgGPs[1]));
 			m_asm.b(asmjit::arm::CondCode::kHI, lSkipInt);
 			m_asm.bind(lCallInt);
-			m_asm.mov(g_funcArgGPs[0], g_ptrDSP);
+			m_asm.sub(g_funcArgGPs[0], regDspPtr, ptrDspRegs.offset());
 			m_asm.blr(g_funcToCall);
 			m_asm.bind(lSkipInt);
 
-			m_asm.ldr(g_funcToCall, Jitmem::makePtr(g_ptrJitEntries, 8));
-			m_asm.ldr(r32(g_funcArgGPs[1]), Jitmem::makePtr(g_ptrPC, 4));
+			m_asm.ldr(g_funcToCall, makeDspPtr(m_dsp.getJitEntries(), 8));
+			m_asm.ldr(r32(g_funcArgGPs[1]), makeDspPtr(m_dsp.regs().pc.var, 4));
 			m_asm.ldr(g_funcToCall, Jitmem::makePtr(g_funcToCall, g_funcArgGPs[1], 3, 8));
 			m_asm.mov(r64(g_funcArgGPs[0]), regDspPtr);
 			m_asm.blr(g_funcToCall);
@@ -233,29 +258,23 @@ namespace dsp56k
 		}
 
 #ifdef HAVE_ARM64
+		// the blocks count too, see JitBlock::jumpToNextBlock
 		m_asm.subs(r32(g_counter), r32(g_counter), asmjit::Imm(1));
+		m_asm.b(asmjit::arm::CondCode::kGT, label);
 #else
 		m_asm.dec(asmjit::x86::ptr(asmjit::x86::regs::rsp, g_slotCounter, 4));
-#endif
 		m_asm.jnz(label);
+#endif
 
 #ifndef HAVE_ARM64
 		m_asm.add(asmjit::x86::regs::rsp, asmjit::Imm(g_additionalStackSize));
 #endif
 
 #ifdef HAVE_ARM64
-		m_asm.pop(asmjit::a64::regs::x30);
-#endif
-#ifdef HAVE_ARM64
-		m_asm.pop(r64(g_ptrInstructions));
 		m_asm.pop(r64(g_ptrTargetClock));
 		m_asm.pop(r64(g_periphFunc));
-		m_asm.pop(r64(g_ptrPC));
-		m_asm.pop(r64(g_ptrInterruptFunc));
-		m_asm.pop(r64(g_ptrJitEntries));
-		m_asm.pop(r64(regDspPtr));
 		m_asm.pop(r64(g_counter));
-		m_asm.pop(r64(g_ptrDSP));
+		restoreBlockRegs(m_asm);
 #else
 		for (size_t i=std::size(g_trampolineSavedGPs); i-- > 0;)
 			m_asm.pop(r64(g_trampolineSavedGPs[i]));
@@ -280,8 +299,14 @@ namespace dsp56k
 		m_asm.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateIntermediate);
 		m_asm.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateAssembler);
 
+#ifdef HAVE_ARM64
+		saveBlockRegs(m_asm);
+		setMemRegs(m_asm);
+		// the caller has work to do after this one block, so the block must not go on to the next one
+		m_asm.push(r64(regPeriphFunc));
+		m_asm.mov(regPeriphFunc, asmjit::Imm(0));
+#else
 		m_asm.push(regDspPtr);
-#ifndef HAVE_ARM64
 		// blocks no longer preserve these, so this entry has to do it for its C++ caller
 		for (const auto& gp : g_trampolineSavedGPs)
 			m_asm.push(r64(gp));
@@ -303,18 +328,17 @@ namespace dsp56k
 		m_asm.call(g_funcArgGPs[2]);
 		m_asm.add(asmjit::x86::regs::rsp, asmjit::Imm(g_oneStackSize));
 #else
-		m_asm.push(asmjit::a64::regs::x30);
-
 		m_asm.blr(g_funcArgGPs[2]);
-
-		m_asm.pop(asmjit::a64::regs::x30);
 #endif
 
-#ifndef HAVE_ARM64
+#ifdef HAVE_ARM64
+		m_asm.pop(r64(regPeriphFunc));
+		restoreBlockRegs(m_asm);
+#else
 		for (size_t i=std::size(g_trampolineSavedGPs); i-- > 0;)
 			m_asm.pop(r64(g_trampolineSavedGPs[i]));
-#endif
 		m_asm.pop(regDspPtr);
+#endif
 
 		m_asm.ret();
 		m_asm.finalize();

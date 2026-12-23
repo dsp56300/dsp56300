@@ -55,7 +55,12 @@ namespace dsp56k
 				const DspValue m = makeDspValueAguReg(m_block, PoolReg::DspM0, _rrr, true, false);
 				updateAddressRegisterSubModuloN1(_r, r32(m), r32(moduloMask), _addN);
 			}
+#ifdef HAVE_ARM64
+			m_dspRegs.maskSC1624(_r, false);
+			return;
+#else
 			break;
+#endif
 		case AddressingMode::MultiWrapModulo:
 			{
 				const DspValue moduloMask = makeDspValueAguReg(m_block, PoolReg::DspM0mask, _rrr);

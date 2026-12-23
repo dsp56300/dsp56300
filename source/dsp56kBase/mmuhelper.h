@@ -6,6 +6,17 @@
 
 namespace dsp56k
 {
+	// Zeroed pages straight from the OS, which provides each one when it is used first. calloc does not promise that, it
+	// may recycle a freed block and write zeroes to all of it
+	void* allocatePages(size_t _byteSize);
+	void freePages(void* _addr, size_t _byteSize);
+
+#ifdef __APPLE__
+	// An address range that starts as _count copies of a block, private to the caller: pages are shared until written.
+	// Every part is mapped once and the range released as a whole, replacing parts later triggers DEALLOC_GAP
+	void* mapCopies(const void* _block, size_t _blockBytes, size_t _count);
+#endif
+
 #ifdef __ANDROID__
 	class MmuHelper
 	{
@@ -51,8 +62,9 @@ namespace dsp56k
 		// _backingByteOffset: offset into the backing store
 		// _byteSize: number of bytes to map
 		// _targetAddr: desired virtual address (must be within reserved range)
+		// _lock: keep the pages in memory. Every locked mapping counts as used memory, even if several show the same pages
 		// Returns the mapped address on success, nullptr on failure
-		void* mapRegion(size_t _backingByteOffset, size_t _byteSize, void* _targetAddr);
+		void* mapRegion(size_t _backingByteOffset, size_t _byteSize, void* _targetAddr, bool _lock = true);
 
 		// Unmap a previously mapped region
 		bool unmapRegion(void* _addr);

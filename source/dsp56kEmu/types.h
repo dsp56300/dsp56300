@@ -21,6 +21,8 @@ namespace dsp56k
 	typedef uint32_t			TWord;
 	typedef uint32_t			TDWord;
 
+	static constexpr uint32_t g_maxPeripheralDelay = 16384;	// instructions, the peripherals run at least that often
+
 	template<typename T,unsigned int B> struct RegType
 	{
 		static constexpr T bitCount = B;

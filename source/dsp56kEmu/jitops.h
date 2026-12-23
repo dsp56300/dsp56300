@@ -342,8 +342,9 @@ namespace dsp56k
 		void updateAddressRegisterSubBitreverseN1(const JitReg32& _r, bool _addN);
 
 		template<Instruction Inst, ExpectedBitValue BitValue>
-		void serialStatusSpinloop(TWord op, bool _loopsToItself) const;
+		bool serialStatusSpinloop(TWord op, bool _loopsToItself);
 		void serialStatusSpin(TWord _addr, TWord _bit, bool _waitForSet) const;
+		bool serialStatusSpinInLoop(TWord _addr, TWord _bit, bool _waitForSet);
 		template<Instruction Inst> void btstSerialStatusSpinloop(TWord op) const;
 		void btstSerialStatusSpin(EMemArea _area, TWord _addr, TWord _bit) const;
 
@@ -487,6 +488,9 @@ namespace dsp56k
 		void transfer24ToAlu(TWord _alu, const DspValue& _src, bool _sourceIs8Bit = false) const;
 		void transferSaturation24(const JitReg64& _dst, const JitReg64& _src);
 		void transferSaturation48(const JitReg64& _dst, const JitReg64& _src);
+#ifdef HAVE_ARM64
+		void limitField(const JitReg64& _dst, const JitReg64& _src, int _shift, int _bits);
+#endif
 
 		// Sixteen-bit Arithmetic mode bus transfers (FM 3.5.1)
 		bool isSixteenBitArithmetic() const;
@@ -642,7 +646,10 @@ namespace dsp56k
 		void alu_multiply(TWord op);
 		void alu_or(TWord ab, DspValue& _v);
 		void alu_rnd(TWord ab);
-		void alu_rnd(TWord ab, const JitReg64& d, bool _needsSignextend = true);
+		void alu_rnd(TWord ab, const JitReg64& d, bool _needsSignextend = true, bool _rounderAdded = false);
+#ifdef HAVE_ARM64
+		static uint64_t getRounder(const JitDspMode& _mode);
+#endif
 		void alu_insert(TWord ab, const DspValue& _src, DspValue& _widthOffset);
 		void decodeBitfieldControl(const DspValue& _control, const JitRegGP& _width, const JitRegGP& _offset);
 		

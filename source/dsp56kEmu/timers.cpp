@@ -8,7 +8,7 @@
 
 namespace dsp56k
 {
-	uint32_t Timers::exec() noexcept
+	uint32_t Timers::execUpdate() noexcept
 	{
 		// Prescaler Counter
 		// The prescaler counter is a 21-bit counter that is decremented on the rising edge of the prescaler input clock.
@@ -19,9 +19,6 @@ namespace dsp56k
 		const auto clock = *m_dspInstructionCounter;
 
 		const auto diff = clock - m_lastClock;
-
-		if(diff < m_timerupdateInterval)
-			return toInstructions(m_timerupdateInterval - diff);
 
 		const uint32_t diffDiv2 = static_cast<uint32_t>(diff >> 1);
 

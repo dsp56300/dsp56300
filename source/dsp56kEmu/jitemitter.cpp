@@ -71,12 +71,12 @@ namespace dsp56k
 
 	void JitEmitter::movq(const JitReg128& _dst, const JitReg128& _src)
 	{
-		fmov(_dst, _src);
+		fmov(_dst.d(), _src.d());
 	}
 
 	void JitEmitter::movdqa(const JitReg128& _dst, const JitReg128& _src)
 	{
-		fmov(_dst, _src);
+		fmov(_dst.d(), _src.d());
 	}
 
 	void JitEmitter::movd(const JitReg128& _dst, const JitRegGP& _src)

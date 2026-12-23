@@ -91,7 +91,7 @@ namespace dsp56k
 	class IPeripherals
 	{
 	public:
-		static constexpr uint32_t MaxDelayCycles = 16384;
+		static constexpr uint32_t MaxDelayCycles = g_maxPeripheralDelay;
 
 		explicit IPeripherals(const PeripheralType _t) : m_type(_t)
 		{

@@ -35,6 +35,9 @@ namespace dsp56k
 				// use dst as temp
 				replaceHigh(_dst, r64(regBase), r32(reg1));
 			}
+			// the halves are not stored anymore when they are released, and the combined reg is not marked as written
+			m_pool.movDspReg(dspReg(), r64(regBase));
+
 			m_pool.clearWritten(m_reg0);
 			m_pool.clearWritten(m_reg1);
 

@@ -26,7 +26,12 @@ namespace dsp56k
 		const auto& mem = _jit.dsp().memory();
 		const auto pSize = mem.sizeP();
 
+#ifdef __APPLE__
+		// the whole address range of the DSP: a program that runs outside of its memory ends in Jit::create, not in a crash
+		m_jitFuncs.init(0x1000000, &funcCreate);
+#else
 		m_jitFuncs.init(pSize, &funcCreate);
+#endif
 		m_jitFuncs.setResizedCallback([this]() { onFuncsResized(); });
 
 		m_jitCache.init(pSize, [](JitCacheEntry* _ptr, size_t _count)
@@ -102,7 +107,7 @@ namespace dsp56k
 			return false;
 
 		const auto& e = m_jitCache[_pc];
-		if (!e.block)
+		if (!e.block || Jit::checksModeChange(e.block->getInfo()))
 			return false;
 		return m_jitFuncs[_pc] == e.block->getFunc() || m_jitFuncs[_pc] == &funcRun;
 	}
@@ -117,6 +122,8 @@ namespace dsp56k
 		for (auto i = first; i < last; ++i)
 		{
 			assert(m_jitCache[i].block == nullptr || m_jitCache[i].block == _block);
+			if(!m_jitCache[i].block)
+				m_jit.onAddressOccupied(i);
 			m_jitCache[i].block = _block;
 			if (i == first)
 				m_jitFuncs[i] = Jit::updateRunFunc(m_jitCache[i]);
@@ -136,6 +143,8 @@ namespace dsp56k
 
 		for(auto i=first; i<last; ++i)
 		{
+			if(m_jitCache[i].block)
+				m_jit.onAddressUnoccupied(i);
 			m_jitCache[i].block = nullptr;
 			m_jitFuncs[i] = &funcCreate;
 		}
@@ -187,10 +196,10 @@ namespace dsp56k
 //					LOG("Returning single-op " << HEX(opA) << " at PC " << HEX(_pc));
 					assert(cacheEntry.block == nullptr);
 
-					cacheEntry.block = it->second;
+					auto* block = it->second;
 					cacheEntry.removeSingleOp(it);
 
-					occupyArea(cacheEntry.block);
+					occupyArea(block);
 
 					if(_execute)
 						exec(_pc);
@@ -238,13 +247,6 @@ namespace dsp56k
 	void JitBlockChain::exec(const TWord _pc, const TJitFunc& _f) const
 	{
 		m_jit.getTrampoline().execOne(&m_jit.dsp().regs(), _pc, _f);
-	}
-
-	void JitBlockChain::notifyPMemWrite(const TWord _addr, const bool _isCurrentChain)
-	{
-		destroy(_addr);
-		if(_isCurrentChain)
-			ensureFuncSize(_addr);
 	}
 
 	void JitBlockChain::destroyParents(JitBlockRuntimeData* _block)
@@ -363,7 +365,7 @@ namespace dsp56k
 		if (m_jit.isVolatileP(_pc))
 			return nullptr;
 
-		if(!_allowCreate && _pc >= m_jitCache.size())
+		if(_pc >= m_jit.dsp().memory().sizeP() || (!_allowCreate && _pc >= m_jitCache.size()))
 			return nullptr;
 
 		ensureSize(_pc, _pc);
@@ -437,15 +439,20 @@ namespace dsp56k
 //		m_logger->addFlags(asmjit::FormatFlags::kHexImms | /*asmjit::FormatFlags::kHexOffsets |*/ asmjit::FormatFlags::kMachineCode);
 //		emitter->codeHolder.setLogger(m_logger.get());
 
-		if(m_jit.getConfig().asmjitDiagnostics)
+		auto initEmitter = [&]()
 		{
-			emitter->emitter.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateIntermediate);
-			emitter->emitter.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateAssembler);
-		}
+			if(m_jit.getConfig().asmjitDiagnostics)
+			{
+				emitter->emitter.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateIntermediate);
+				emitter->emitter.addDiagnosticOptions(asmjit::DiagnosticOptions::kValidateAssembler);
+			}
 
-		emitter->codeHolder.setErrorHandler(m_errorHandler.get());
-		emitter->codeHolder.init(m_jit.getRuntime()->environment());
-		emitter->codeHolder.attach(&emitter->emitter);
+			emitter->codeHolder.setErrorHandler(m_errorHandler.get());
+			emitter->codeHolder.init(m_jit.getRuntime()->environment());
+			emitter->codeHolder.attach(&emitter->emitter);
+		};
+
+		initEmitter();
 
 		auto* b = m_jit.acquireBlockRuntimeData();
 
@@ -453,7 +460,38 @@ namespace dsp56k
 
 		m_generatingBlocks.insert(std::make_pair(_pc, b));
 
-		if(!emitter->block.emit(*b, this, _pc, m_jitCache, m_jit.getVolatileP(), m_jit.getLoops(), m_jit.getLoopEnds(), m_jit.getProfilingSupport()))
+		auto emitBlock = [&]()
+		{
+			return emitter->block.emit(*b, this, _pc, m_jitCache, m_jit.getVolatileP(), m_jit.getLoops(), m_jit.getLoopEnds(), m_jit.getProfilingSupport());
+		};
+
+		bool keepLoopRegs = true;
+		bool directJumps = true;
+
+		auto emitAgain = [&]()
+		{
+			emitter->reset(m_jit.getConfig(_pc));
+			if(!keepLoopRegs)
+				emitter->block.disableKeepingLoopRegs();
+			if(!directJumps)
+				emitter->block.disableDirectJumps();
+			initEmitter();
+			// looking for children has registered the block already, it would find itself in the way
+			if(m_jitCache[_pc].block == b)
+				unoccupyArea(b);
+			b->reset();
+			return emitBlock();
+		};
+
+		auto emitted = emitBlock();
+
+		if(!emitted && emitter->block.keepsLoopRegs())
+		{
+			keepLoopRegs = false;
+			emitted = emitAgain();
+		}
+
+		if(!emitted)
 		{
 			LOG("FATAL: code generation failed for PC " << HEX(_pc));
 			m_jit.releaseBlockRuntimeData(b);
@@ -462,19 +500,31 @@ namespace dsp56k
 			return nullptr;
 		}
 
-		m_generatingBlocks.erase(_pc);
-
-		if(m_jit.getConfig().enableOptimizer)
-		{
-			JitOptimizer optimizer(emitter->emitter);
-			optimizer.optimize();
-		}
-
-		emitter->emitter.finalize();
-
 		TJitFunc func;
 
-		const auto err = m_jit.getRuntime()->add(&func, &emitter->codeHolder);
+		auto addCode = [&]()
+		{
+			if(m_jit.getConfig().enableOptimizer)
+			{
+				JitOptimizer optimizer(emitter->emitter);
+				optimizer.optimize();
+			}
+
+			emitter->emitter.finalize();
+
+			return m_jit.getRuntime()->add(&func, &emitter->codeHolder);
+		};
+
+		auto err = addCode();
+
+		if(err && emitter->block.hasDirectJumps())
+		{
+			directJumps = false;
+			if(emitAgain())
+				err = addCode();
+		}
+
+		m_generatingBlocks.erase(_pc);
 
 		if(err)
 		{
