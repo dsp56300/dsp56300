@@ -38,24 +38,32 @@ namespace dsp56k
 		static uint32_t regIndex(uint32_t _group, uint32_t _id);
 		static uint32_t regIndex(const asmjit::Operand& _op, bool& _valid);
 
-		// Bitset for register liveness — replaces std::set<RegKey>
+		// Register liveness. For the GP registers, which of their bits are live
 		struct RegBits
 		{
-			uint64_t bits[2] = {};	// 128 bits, we use 65
+			uint64_t gp[kVecBase] = {};
+			uint64_t bits[2] = {};	// the others, one bit each
 
-			void clear()							{ bits[0] = 0; bits[1] = 0; }
-			void set(uint32_t _idx)					{ bits[_idx >> 6] |= (1ull << (_idx & 63)); }
-			void clr(uint32_t _idx)					{ bits[_idx >> 6] &= ~(1ull << (_idx & 63)); }
-			bool test(uint32_t _idx) const			{ return (bits[_idx >> 6] & (1ull << (_idx & 63))) != 0; }
-			bool empty() const						{ return bits[0] == 0 && bits[1] == 0; }
+			void clear()							{ *this = {}; }
+			void set(uint32_t _idx)					{ if(_idx < kVecBase) gp[_idx] = ~0ull; else bits[_idx >> 6] |= (1ull << (_idx & 63)); }
+			void clr(uint32_t _idx)					{ if(_idx < kVecBase) gp[_idx] = 0; else bits[_idx >> 6] &= ~(1ull << (_idx & 63)); }
+			bool test(uint32_t _idx) const			{ return _idx < kVecBase ? gp[_idx] != 0 : (bits[_idx >> 6] & (1ull << (_idx & 63))) != 0; }
 
 			// returns true if there was something new
 			bool add(const RegBits& _other)
 			{
-				const auto old = *this;
-				bits[0] |= _other.bits[0];
-				bits[1] |= _other.bits[1];
-				return bits[0] != old.bits[0] || bits[1] != old.bits[1];
+				uint64_t added = 0;
+				for(uint32_t i = 0; i < kVecBase; ++i)
+				{
+					added |= _other.gp[i] & ~gp[i];
+					gp[i] |= _other.gp[i];
+				}
+				for(uint32_t i = 0; i < 2; ++i)
+				{
+					added |= _other.bits[i] & ~bits[i];
+					bits[i] |= _other.bits[i];
+				}
+				return added != 0;
 			}
 		};
 
@@ -132,6 +140,9 @@ namespace dsp56k
 		using LabelLiveness = std::map<uint32_t, RegBits>;	// label id => registers that are live there
 
 		static RegBits getLiveAtExit();
+
+		enum class BitLiveness { Unknown, Dead, Updated };
+		static BitLiveness updateLiveBits(RegBits& _live, const asmjit::InstNode* _inst);
 
 		size_t deadCodeElimination() const;
 		size_t eliminateDeadCode(LabelLiveness& _labels, bool _remove) const;

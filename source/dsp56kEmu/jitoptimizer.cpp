@@ -159,9 +159,152 @@ namespace dsp56k
 		for(const auto& xmm : g_nonVolatileXMMs)
 			live.set(kVecBase + xmm.id());
 #else
-		live.bits[0] = live.bits[1] = ~0ull;
+		for(uint32_t i = 0; i < kRegCount; ++i)
+			live.set(i);
 #endif
 		return live;
+	}
+
+	// For instructions of which each bit of the result depends on certain bits of the sources: reports that nobody looks at
+	// the bits that the instruction changes, or replaces the live bits of the result by those of the sources
+	JitOptimizer::BitLiveness JitOptimizer::updateLiveBits(RegBits& _live, const asmjit::InstNode* _inst)
+	{
+#ifdef HAVE_ARM64
+		switch(_inst->id())
+		{
+		case Inst::kIdBfi:	case Inst::kIdBfxil:
+		case Inst::kIdUbfx:	case Inst::kIdSbfx:
+		case Inst::kIdUbfiz:	case Inst::kIdSbfiz:
+		case Inst::kIdLsl:	case Inst::kIdLsr:
+		case Inst::kIdAnd:	case Inst::kIdOrr:	case Inst::kIdEor:
+		case Inst::kIdMov:
+			break;
+		default:
+			return BitLiveness::Unknown;
+		}
+
+		const auto count = _inst->opCount();
+
+		if(count < 2 || !_inst->op(0).isReg() || !_inst->op(0).as<asmjit::BaseReg>().isGp())
+			return BitLiveness::Unknown;
+
+		uint32_t regs[3] = {};
+		uint64_t imms[4] = {};
+		uint32_t regCount = 0;
+		uint32_t immCount = 0;
+
+		for(uint32_t i = 0; i < count; ++i)
+		{
+			bool valid;
+			const auto idx = regIndex(_inst->op(i), valid);
+
+			if(valid && idx < kVecBase && regCount < 3 && !immCount && _inst->op(i).as<asmjit::BaseReg>().id() < 31)
+			{
+				regs[regCount++] = idx;
+			}
+			else if(_inst->op(i).isImm() && immCount < 4)
+			{
+				// other than a shift to the left of the last source, which looks like a number
+				if(_inst->op(i).as<asmjit::Imm>().predicate())
+					return BitLiveness::Unknown;
+				imms[immCount++] = _inst->op(i).as<asmjit::Imm>().valueAs<uint64_t>();
+			}
+			else
+				return BitLiveness::Unknown;
+		}
+
+		const auto dst = regs[0];
+		const auto src = regs[1];
+
+		// An instruction for 32 bits clears the upper ones. It has an effect if someone looks at them
+		const auto is32 = _inst->op(0).as<asmjit::BaseReg>().size() == 4;
+		const auto regMask = is32 ? 0xffffffffull : ~0ull;
+		const auto live = _live.gp[dst] & regMask;
+		const auto upperLive = (_live.gp[dst] & ~regMask) != 0;
+
+		if(!_live.gp[dst])
+			return BitLiveness::Dead;
+
+		auto lowBits = [](const uint64_t _count)
+		{
+			return _count >= 64 ? ~0ull : (1ull << _count) - 1;
+		};
+
+		auto update = [&](const uint64_t _dstLive, const uint64_t _srcLive)
+		{
+			_live.gp[dst] = _dstLive & regMask;
+			_live.gp[src] |= _srcLive & regMask;
+			return BitLiveness::Updated;
+		};
+
+		switch(_inst->id())
+		{
+		case Inst::kIdBfi:
+		case Inst::kIdBfxil:
+			{
+				if(regCount != 2 || immCount != 2)
+					break;
+				const auto isBfi = _inst->id() == Inst::kIdBfi;
+				const auto field = isBfi ? lowBits(imms[1]) << imms[0] : lowBits(imms[1]);
+				if(!(live & field) && !upperLive)
+					return BitLiveness::Dead;
+				return update(live & ~field, isBfi ? (live & field) >> imms[0] : (live & field) << imms[0]);
+			}
+		case Inst::kIdUbfx:
+		case Inst::kIdSbfx:
+			{
+				if(regCount != 2 || immCount != 2)
+					break;
+				auto srcLive = (live & lowBits(imms[1])) << imms[0];
+				if(_inst->id() == Inst::kIdSbfx && (live & ~lowBits(imms[1])))
+					srcLive |= 1ull << (imms[0] + imms[1] - 1);
+				return update(0, srcLive);
+			}
+		case Inst::kIdUbfiz:
+		case Inst::kIdSbfiz:
+			{
+				if(regCount != 2 || immCount != 2)
+					break;
+				auto srcLive = (live >> imms[0]) & lowBits(imms[1]);
+				if(_inst->id() == Inst::kIdSbfiz && (live & ~lowBits(imms[0] + imms[1])))
+					srcLive |= 1ull << (imms[1] - 1);
+				return update(0, srcLive);
+			}
+		case Inst::kIdLsl:
+		case Inst::kIdLsr:
+			if(regCount != 2 || immCount != 1 || imms[0] >= (is32 ? 32u : 64u))
+				break;
+			return update(0, _inst->id() == Inst::kIdLsl ? live >> imms[0] : live << imms[0]);
+		case Inst::kIdMov:
+			if(regCount != 2 || immCount)
+				break;
+			if(dst == src && !upperLive)
+				return BitLiveness::Dead;
+			return update(0, live);
+		case Inst::kIdAnd:
+		case Inst::kIdOrr:
+		case Inst::kIdEor:
+			if(regCount == 2 && immCount == 1)
+			{
+				const auto isAnd = _inst->id() == Inst::kIdAnd;
+				const auto changed = (isAnd ? ~imms[0] : imms[0]) & live;
+				if(dst == src && !changed && !upperLive)
+					return BitLiveness::Dead;
+				return update(0, _inst->id() == Inst::kIdEor ? live : live & ~changed);
+			}
+			// the last source may be shifted to the left
+			if(regCount == 3 && imms[0] < 64)
+			{
+				update(0, live);
+				_live.gp[regs[2]] |= live >> imms[0];
+				return BitLiveness::Updated;
+			}
+			break;
+		default:
+			break;
+		}
+#endif
+		return BitLiveness::Unknown;
 	}
 
 	// Removes dead code or, if _remove is false, only adds to the registers that are live at labels. Returns the number of
@@ -283,6 +426,21 @@ namespace dsp56k
 
 				continue;
 			}
+
+			const auto bitLiveness = updateLiveBits(liveRegs, inst);
+
+			if(bitLiveness == BitLiveness::Dead)
+			{
+				if(_remove)
+				{
+					m_asm.removeNode(node);
+					++changes;
+				}
+				continue;
+			}
+
+			if(bitLiveness == BitLiveness::Updated)
+				continue;
 
 			// Side-effect-free instruction: check if all written outputs are dead.
 			// Use a fixed stack array instead of std::vector (max 6 operands).
