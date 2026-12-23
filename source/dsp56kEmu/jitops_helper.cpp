@@ -128,9 +128,10 @@ namespace dsp56k
 		// its operand pre-scaled and would otherwise pay a separate shl for it.
 		assert(_shift < 24 && "shift would push the 24 bit value out of the sign extension");
 #ifdef HAVE_ARM64
-		_a.sbfx(_dst, _src, asmjit::Imm(0), asmjit::Imm(24));
 		if (_shift)
-			_a.lsl(_dst, _dst, asmjit::Imm(_shift));
+			_a.sbfiz(_dst, _src, asmjit::Imm(_shift), asmjit::Imm(24));
+		else
+			_a.sbfx(_dst, _src, asmjit::Imm(0), asmjit::Imm(24));
 #else
 		if (_dst != _src)
 		{

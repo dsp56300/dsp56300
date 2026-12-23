@@ -225,7 +225,17 @@ namespace dsp56k
 		setALU1(ab, d);
 	}
 
-	void JitOps::alu_rnd(TWord ab, const JitReg64& d, const bool _needsSignextend/* = true*/)
+	uint64_t JitOps::getRounder(const JitDspMode& _mode)
+	{
+		uint64_t r = 0x800000ull << g_aluBitOffset;
+
+		if(_mode.testSR(SRB_S1))	r >>= 1;
+		if(_mode.testSR(SRB_S0))	r <<= 1;
+
+		return r;
+	}
+
+	void JitOps::alu_rnd(TWord ab, const JitReg64& d, const bool _needsSignextend/* = true*/, const bool _rounderAdded/* = false*/)
 	{
 		if(_needsSignextend)
 			aluSignextendTo64(d);
@@ -236,25 +246,29 @@ namespace dsp56k
 
 		if(mode)
 		{
-			uint64_t r = 0x800000ull << g_aluBitOffset;
-
-			if(mode->testSR(SRB_S1))	r >>= 1;
-			if(mode->testSR(SRB_S0))	r <<= 1;
+			const auto r = getRounder(*mode);
 
 			// the same as below, with masks that fit into the instructions
 			const auto mask = (r << 1) - 1;
 
-			m_asm.mov(rounder, asmjit::Imm(r));
-			m_asm.add(d, rounder.get());
-
-			if(!mode->testSR(SRB_RM))
+			if(!_rounderAdded)
 			{
-				m_asm.and_(rounder, d, asmjit::Imm(~(r << 1)));
-				m_asm.tst(d, asmjit::Imm(mask));
-				m_asm.csel(d, rounder.get(), d, asmjit::arm::CondCode::kZero);
+				m_asm.mov(rounder, asmjit::Imm(r));
+				m_asm.add(d, rounder.get());
 			}
 
-			m_asm.and_(d, d, asmjit::Imm(~mask));
+			if(mode->testSR(SRB_RM))
+			{
+				m_asm.and_(d, d, asmjit::Imm(~mask));
+			}
+			else
+			{
+				// both results at once, then select
+				m_asm.and_(rounder, d, asmjit::Imm(~((r << 1) | mask)));
+				m_asm.tst(d, asmjit::Imm(mask));
+				m_asm.and_(d, d, asmjit::Imm(~mask));
+				m_asm.csel(d, rounder.get(), d, asmjit::arm::CondCode::kZero);
+			}
 
 			ccr_dirty(ab, d, static_cast<CCRMask>(CCR_E | CCR_N | CCR_U | CCR_Z | CCR_V));
 			return;

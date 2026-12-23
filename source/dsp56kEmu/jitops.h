@@ -646,7 +646,10 @@ namespace dsp56k
 		void alu_multiply(TWord op);
 		void alu_or(TWord ab, DspValue& _v);
 		void alu_rnd(TWord ab);
-		void alu_rnd(TWord ab, const JitReg64& d, bool _needsSignextend = true);
+		void alu_rnd(TWord ab, const JitReg64& d, bool _needsSignextend = true, bool _rounderAdded = false);
+#ifdef HAVE_ARM64
+		static uint64_t getRounder(const JitDspMode& _mode);
+#endif
 		void alu_insert(TWord ab, const DspValue& _src, DspValue& _widthOffset);
 		void decodeBitfieldControl(const DspValue& _control, const JitRegGP& _width, const JitRegGP& _offset);
 		

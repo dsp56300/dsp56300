@@ -216,7 +216,7 @@ namespace dsp56k
 		setALU1(ab, d);
 	}
 
-	void JitOps::alu_rnd(TWord ab, const JitReg64& d, const bool _needsSignextend/* = true*/)
+	void JitOps::alu_rnd(TWord ab, const JitReg64& d, const bool _needsSignextend/* = true*/, bool/* = false*/)
 	{
 		if(_needsSignextend)
 			aluSignextendTo64(d);

@@ -33,14 +33,9 @@ namespace dsp56k
 	// before it can meet the accumulator.
 	static constexpr uint32_t g_mpyProductShift = 1 + g_aluBitOffset;
 
-	// x64 gets that scale for free by folding it into the operand's sign extension, which already ends
-	// in a shift (see signextend24to64). aarch64 folds it into the accumulate instead - `add d, d, s,
-	// lsl #n` is one instruction either way - so there it must stay out of the operand.
-#ifdef HAVE_ARM64
-	static constexpr uint32_t g_mpyOperandShift = 0;
-#else
+	// That scale is free if it is folded into the operand's sign extension: on x64 it already ends in a shift (see
+	// signextend24to64), and aarch64 can multiply and accumulate in one instruction then.
 	static constexpr uint32_t g_mpyOperandShift = g_mpyProductShift;
-#endif
 
 	class DspValue;
 	class JitBlock;
