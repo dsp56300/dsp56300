@@ -353,6 +353,13 @@ namespace dsp56k
 
 		m_currentOpLen = 1;
 
+		if constexpr(g_useJIT)
+		{
+			// a JIT build only gets here from tests, 48 MB per DSP are not allocated before
+			if(m_opcodeCache.empty())
+				m_opcodeCache.resize(mem.sizeP(), {&DSP::op_ResolveCache});
+		}
+
 		const TWord currentOp = pcCurrentInstruction;
 		const auto& opCache = m_opcodeCache[currentOp];
 
@@ -1178,7 +1185,7 @@ namespace dsp56k
 
 		const auto res = mem.set(MemArea_P, _offset, _value);
 
-		if (_offset < m_opcodeCache.size() && oldValue != _value)
+		if (_offset < mem.sizeP() && oldValue != _value)
 		{
 			notifyProgramMemWrite(_offset);
 			m_jit.notifyProgramMemWrite(_offset);
@@ -1517,9 +1524,11 @@ namespace dsp56k
 	void DSP::clearOpcodeCache()
 	{
 		m_opcodeCache.clear();
-		m_opcodeCache.resize(mem.sizeP(), {&DSP::op_ResolveCache});
 		if constexpr(!g_useJIT)
+		{
+			m_opcodeCache.resize(mem.sizeP(), {&DSP::op_ResolveCache});
 			m_opcodeCycleCache.assign(mem.sizeP(), 0);
+		}
 	}
 
 	void DSP::clearOpcodeCache(const TWord _address)
