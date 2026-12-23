@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <map>
 
 #include "jittypes.h"
 
@@ -47,6 +48,15 @@ namespace dsp56k
 			void clr(uint32_t _idx)					{ bits[_idx >> 6] &= ~(1ull << (_idx & 63)); }
 			bool test(uint32_t _idx) const			{ return (bits[_idx >> 6] & (1ull << (_idx & 63))) != 0; }
 			bool empty() const						{ return bits[0] == 0 && bits[1] == 0; }
+
+			// returns true if there was something new
+			bool add(const RegBits& _other)
+			{
+				const auto old = *this;
+				bits[0] |= _other.bits[0];
+				bits[1] |= _other.bits[1];
+				return bits[0] != old.bits[0] || bits[1] != old.bits[1];
+			}
 		};
 
 		// Flat constant map — replaces std::map<RegKey, int64_t>
@@ -119,12 +129,19 @@ namespace dsp56k
 
 		static int64_t maskToRegSize(const asmjit::Operand& _reg, int64_t _value);
 
+		using LabelLiveness = std::map<uint32_t, RegBits>;	// label id => registers that are live there
+
+		static RegBits getLiveAtExit();
+
 		size_t deadCodeElimination() const;
+		size_t eliminateDeadCode(LabelLiveness& _labels, bool _remove) const;
 		size_t constantFolding();
 		size_t spillCopyPropagation() const;
 
 		bool isSideEffectFree(const asmjit::InstNode* _inst, const asmjit::InstRWInfo& _rwInfo) const;
 		bool isControlFlow(const asmjit::BaseNode* _node) const;
+		static bool isConditionalJump(const asmjit::InstNode* _inst);
+		static bool isExit(const asmjit::InstNode* _inst);
 		bool areFlagsLive(const asmjit::BaseNode* _node) const;
 		static bool writesFlags(const asmjit::InstNode* _inst, const asmjit::InstRWInfo& _rwInfo);
 		static bool readsFlags(const asmjit::InstNode* _inst, const asmjit::InstRWInfo& _rwInfo);

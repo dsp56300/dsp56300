@@ -126,13 +126,50 @@ namespace dsp56k
 		return true;
 	}
 
-	// Dead code elimination using backward liveness analysis within basic blocks.
+	// Dead code elimination using backward liveness analysis.
 	// An instruction is dead if it only writes to registers (and/or flags) that are
 	// not in the live set, and has no other side effects.
 	size_t JitOptimizer::deadCodeElimination() const
 	{
+		// what is live at a jump is what is live at its target. Going backward, the target of a jump back, as at the end
+		// of a loop or of cold code, has not been seen yet: repeat until nothing is added anymore
+		LabelLiveness labels;
+
+		while(eliminateDeadCode(labels, false)) {}
+
+		return eliminateDeadCode(labels, true);
+	}
+
+	// what the caller of a block, the next block or the function that is jumped to instead relies on
+	JitOptimizer::RegBits JitOptimizer::getLiveAtExit()
+	{
+		RegBits live;
+#ifdef HAVE_ARM64
+		live.set(kGpBase + 0);	// the arguments of a TJitFunc
+		live.set(kGpBase + 1);
+
+		for(const auto& gp : g_nonVolatileGPs)
+			live.set(kGpBase + gp.id());
+		for(const auto& gp : g_trampolineSavedGPs)
+			live.clr(kGpBase + gp.id());
+
+		live.set(kGpBase + 30);	// return address
+		live.set(kGpBase + 31);	// stack
+
+		for(const auto& xmm : g_nonVolatileXMMs)
+			live.set(kVecBase + xmm.id());
+#else
+		live.bits[0] = live.bits[1] = ~0ull;
+#endif
+		return live;
+	}
+
+	// Removes dead code or, if _remove is false, only adds to the registers that are live at labels. Returns the number of
+	// instructions that were removed or of labels that changed
+	size_t JitOptimizer::eliminateDeadCode(LabelLiveness& _labels, const bool _remove) const
+	{
 		const auto arch = asmjit::Environment::host().arch();
-		size_t removed = 0;
+		size_t changes = 0;
 
 		// Track live registers as a bitset — zero heap allocations.
 		RegBits liveRegs;
@@ -158,14 +195,11 @@ namespace dsp56k
 		// Walk the node list backward directly — no vector copy needed
 		for(auto* node = m_asm.lastNode(); node; node = node->prev())
 		{
-			// Labels are just markers — skip them.  Only actual control flow
-			// (branches, calls) requires conservative liveness.
 			if(node->isLabel())
-				continue;
-
-			if(isControlFlow(node))
 			{
-				setAllLive();
+				auto& live = _labels[node->as<asmjit::LabelNode>()->labelId()];
+				if(live.add(liveRegs) && !_remove)
+					++changes;
 				continue;
 			}
 
@@ -173,6 +207,50 @@ namespace dsp56k
 				continue;
 
 			auto* inst = node->as<asmjit::InstNode>();
+
+			if(isControlFlow(node))
+			{
+				const asmjit::Operand* target = nullptr;
+
+				for(uint32_t i = 0; i < inst->opCount(); ++i)
+				{
+					if(inst->op(i).isLabel())
+						target = &inst->op(i);
+				}
+
+				if(target)
+				{
+					if(!isConditionalJump(inst))
+						liveRegs.clear();
+					liveRegs.add(_labels[target->id()]);
+					liveRegs.set(kFlagsIdx);
+
+					for(uint32_t i = 0; i < inst->opCount(); ++i)
+					{
+						bool valid;
+						const auto idx = regIndex(inst->op(i), valid);
+						if(valid)
+							liveRegs.set(idx);
+					}
+				}
+				else if(isExit(inst))
+				{
+					liveRegs = getLiveAtExit();
+
+					for(uint32_t i = 0; i < inst->opCount(); ++i)
+					{
+						bool valid;
+						const auto idx = regIndex(inst->op(i), valid);
+						if(valid)
+							liveRegs.set(idx);
+					}
+				}
+				else
+				{
+					setAllLive();
+				}
+				continue;
+			}
 
 			asmjit::InstRWInfo rwInfo{};
 			const auto err = asmjit::InstAPI::queryRWInfo(arch, inst->baseInst(), inst->operands(), inst->opCount(), &rwInfo);
@@ -242,8 +320,11 @@ namespace dsp56k
 
 			if(!anyWrittenLive && writtenCount > 0)
 			{
-				m_asm.removeNode(node);
-				++removed;
+				if(_remove)
+				{
+					m_asm.removeNode(node);
+					++changes;
+				}
 				continue;
 			}
 
@@ -285,7 +366,7 @@ namespace dsp56k
 
 		}
 
-		return removed;
+		return changes;
 	}
 
 	// Constant folding: track known constant values in registers and evaluate
@@ -991,6 +1072,24 @@ namespace dsp56k
 #endif
 
 		return false;
+	}
+
+	bool JitOptimizer::isConditionalJump(const asmjit::InstNode* _inst)
+	{
+#ifdef HAVE_ARM64
+		return _inst->id() != Inst::kIdB;	// a condition is a part of the id
+#else
+		return _inst->id() != Inst::kIdJmp;
+#endif
+	}
+
+	bool JitOptimizer::isExit(const asmjit::InstNode* _inst)
+	{
+#ifdef HAVE_ARM64
+		return _inst->id() == Inst::kIdRet || _inst->id() == Inst::kIdBr || _inst->id() == Inst::kIdB;
+#else
+		return _inst->id() == Inst::kIdRet || _inst->id() == Inst::kIdJmp;
+#endif
 	}
 
 	bool JitOptimizer::writesFlags(const asmjit::InstNode* _inst, const asmjit::InstRWInfo& _rwInfo)
