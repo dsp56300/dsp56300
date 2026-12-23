@@ -126,17 +126,26 @@ namespace dsp56k
 		// The easiest way to check this is to shift back and compare if the initial alu value is identical ot the backshifted one
 		{
 			const RegScratch s(m_block);
-			aluSignextendTo64(s, alu);
-			if(_v)
-				m_asm.asr(s, s, _v->get());
+			if(_v || !g_leftAlignedAlu)
+			{
+				aluSignextendTo64(s, alu);
+				if(_v)
+					m_asm.asr(s, s, _v->get());
+				else
+					m_asm.asr(s, s, asmjit::Imm(_immediate));
+				m_asm.cmp(s, oldAlu.get());
+			}
 			else
-				m_asm.asr(s, s, asmjit::Imm(_immediate));
-			m_asm.cmp(s, oldAlu.get());
+			{
+				m_asm.cmp(oldAlu.get(), alu.get(), asmjit::arm::asr(_immediate));
+			}
+			m_asm.cset(s, asmjit::arm::CondCode::kNotZero);
+			ccr_vl_update(s);
 		}
 
-		ccr_vl_update_ifNotZero();
-
-		m_dspRegs.mask56(alu);
+		// left-aligned, the bits below the accumulator are zero before and after a shift to the left
+		if constexpr (!g_leftAlignedAlu)
+			m_dspRegs.mask56(alu);
 
 		ccr_dirty(_abDst, alu, static_cast<CCRMask>(CCR_E | CCR_N | CCR_U | CCR_Z));
 	}
@@ -208,6 +217,27 @@ namespace dsp56k
 	{
 		DspValue d(m_block);
 		getALU1(d, ab);
+
+		if(_shiftAmount.isImm24() && _shiftAmount.imm24() && _shiftAmount.imm24() < 32)
+		{
+			// C is the last bit that is shifted out. The result is positive and V is cleared: write C, V, Z and N at once
+			const RegGP c(m_block);
+			const RegScratch z(m_block);
+
+			m_asm.ubfx(r32(c), r32(d), asmjit::Imm(_shiftAmount.imm24() - 1), asmjit::Imm(1));
+			m_asm.lsr(r32(d), r32(d), asmjit::Imm(_shiftAmount.imm24()));
+			m_asm.cmp(r32(d), asmjit::Imm(0));
+			m_asm.cset(r32(z), asmjit::arm::CondCode::kZero);
+			m_asm.orr(r32(c), r32(c), r32(z), asmjit::arm::lsl(CCRB_Z));
+
+			static_assert(CCRB_C == 0 && CCRB_V == 1 && CCRB_Z == 2 && CCRB_N == 3);
+			ccr_clearDirty(static_cast<CCRMask>(CCR_C | CCR_V | CCR_Z | CCR_N));
+			m_asm.bfi(r32(m_dspRegs.getSR(JitDspRegs::ReadWrite)), r32(c), asmjit::Imm(CCRB_C), asmjit::Imm(4));
+
+			setALU1(ab, d);
+			return;
+		}
+
 		m_asm.lsl(r32(d), r32(d), asmjit::Imm(1));		// we need to preseve the carry bit to be able to copy it
 		if(_shiftAmount.isImm24())
 			m_asm.lsr(r32(d), r32(d), asmjit::Imm(_shiftAmount.imm24()));
