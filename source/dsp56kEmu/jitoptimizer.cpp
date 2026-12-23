@@ -1,6 +1,8 @@
 #include "jitoptimizer.h"
 
+#include <algorithm>
 #include <set>
+#include <vector>
 
 #if defined(_WIN32) && defined(_DEBUG)
 #include "dsp56kBase/logging.h"
@@ -68,9 +70,15 @@ namespace dsp56k
 		// Constant folding creates dead code (e.g. mov reg,reg replaced with
 		// mov reg,imm makes the source's mov dead).  DCE may expose further
 		// folding opportunities.  Iterate until stable.
-		for(;;)
+		for(bool first = true;; first = false)
 		{
-			const size_t changed = constantFolding() + spillCopyPropagation() + deadCodeElimination();
+			const size_t folded = constantFolding() + spillCopyPropagation();
+
+			// without new changes, looking for dead code a second time does not find any
+			if(!folded && !first)
+				break;
+
+			const size_t changed = folded + deadCodeElimination();
 			total += changed;
 			if(changed == 0)
 				break;
@@ -126,6 +134,29 @@ namespace dsp56k
 		return true;
 	}
 
+	bool JitOptimizer::hasBackwardJump() const
+	{
+		std::vector<uint32_t> labels;
+
+		for(auto* node = m_asm.firstNode(); node; node = node->next())
+		{
+			if(node->isLabel())
+			{
+				labels.push_back(node->as<asmjit::LabelNode>()->labelId());
+			}
+			else if(node->isInst() && !labels.empty())
+			{
+				const auto* inst = node->as<asmjit::InstNode>();
+				for(uint32_t i = 0; i < inst->opCount(); ++i)
+				{
+					if(inst->op(i).isLabel() && std::find(labels.begin(), labels.end(), inst->op(i).id()) != labels.end())
+						return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	// Dead code elimination using backward liveness analysis.
 	// An instruction is dead if it only writes to registers (and/or flags) that are
 	// not in the live set, and has no other side effects.
@@ -135,7 +166,10 @@ namespace dsp56k
 		// of a loop or of cold code, has not been seen yet: repeat until nothing is added anymore
 		LabelLiveness labels;
 
-		while(eliminateDeadCode(labels, false)) {}
+		if(hasBackwardJump())
+		{
+			while(eliminateDeadCode(labels, false)) {}
+		}
 
 		return eliminateDeadCode(labels, true);
 	}

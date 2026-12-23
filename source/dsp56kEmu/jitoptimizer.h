@@ -144,6 +144,7 @@ namespace dsp56k
 		enum class BitLiveness { Unknown, Dead, Updated };
 		static BitLiveness updateLiveBits(RegBits& _live, const asmjit::InstNode* _inst);
 
+		bool hasBackwardJump() const;
 		size_t deadCodeElimination() const;
 		size_t eliminateDeadCode(LabelLiveness& _labels, bool _remove) const;
 		size_t constantFolding();
