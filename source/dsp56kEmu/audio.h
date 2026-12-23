@@ -11,7 +11,7 @@
 #include <cstring> // memcpy
 
 #include "dsp56kBase/fastmath.h"
-#include "dsp56kBase/ringbuffer.h"
+#include "audioframering.h"
 #include "utils.h"
 
 namespace dsp56k
@@ -166,7 +166,6 @@ namespace dsp56k
 				if(_latency > m_latency)
 				{
 					// a latency increase on the input means to feed additional zeroes into it
-					m_audioInputs.waitNotFull();
 					m_audioInputs.push_back({});
 
 					++m_latency;
@@ -304,8 +303,8 @@ namespace dsp56k
 
 		bool m_useRingBuffers;
 
-		RingBuffer<RxFrame, RingBufferSize, true, false> m_audioInputs;
-		RingBuffer<TxFrame, RingBufferSize, true, false> m_audioOutputs;
+		AudioFrameRing<RxFrame, RingBufferSize> m_audioInputs;
+		AudioFrameRing<TxFrame, RingBufferSize> m_audioOutputs;
 		size_t m_latency = 0;
 
 		std::atomic<bool> m_terminated{false};
