@@ -342,8 +342,9 @@ namespace dsp56k
 		void updateAddressRegisterSubBitreverseN1(const JitReg32& _r, bool _addN);
 
 		template<Instruction Inst, ExpectedBitValue BitValue>
-		void serialStatusSpinloop(TWord op, bool _loopsToItself) const;
+		bool serialStatusSpinloop(TWord op, bool _loopsToItself);
 		void serialStatusSpin(TWord _addr, TWord _bit, bool _waitForSet) const;
+		bool serialStatusSpinInLoop(TWord _addr, TWord _bit, bool _waitForSet);
 		template<Instruction Inst> void btstSerialStatusSpinloop(TWord op) const;
 		void btstSerialStatusSpin(EMemArea _area, TWord _addr, TWord _bit) const;
 
