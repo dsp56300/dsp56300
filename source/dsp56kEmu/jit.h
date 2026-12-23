@@ -141,6 +141,7 @@ namespace dsp56k
 		JitConfig m_config;
 
 		size_t m_maxUsedPAddress = 0;
+		bool m_outsideMemory = false;
 
 		// the following data is accessed by JIT code at runtime, it NEEDS to be put last into this struct to be
 		// able to use ARM relative addressing, see member ordering in dsp.h

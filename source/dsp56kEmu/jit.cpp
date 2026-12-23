@@ -178,6 +178,18 @@ namespace dsp56k
 
 	void Jit::create(TWord _pc, bool _execute)
 	{
+		// There is no program to run, the DSP stays where it is as in an endless loop. The peripherals and with them the
+		// audio threads go on
+		if(_pc >= m_dsp.memory().sizeP())
+		{
+			if(!m_outsideMemory)
+				LOG("Program left the memory, PC=" << HEX(_pc));
+			m_outsideMemory = true;
+			const auto cycles = std::max(1u, m_dsp.getRemainingPeripheralsCycles());
+			m_dsp.fastForward(cycles, cycles);
+			return;
+		}
+
 		m_currentChain->create(_pc, _execute);
 	}
 

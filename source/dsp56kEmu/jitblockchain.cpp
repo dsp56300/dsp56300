@@ -26,7 +26,12 @@ namespace dsp56k
 		const auto& mem = _jit.dsp().memory();
 		const auto pSize = mem.sizeP();
 
+#ifdef __APPLE__
+		// the whole address range of the DSP: a program that runs outside of its memory ends in Jit::create, not in a crash
+		m_jitFuncs.init(0x1000000, &funcCreate);
+#else
 		m_jitFuncs.init(pSize, &funcCreate);
+#endif
 		m_jitFuncs.setResizedCallback([this]() { onFuncsResized(); });
 
 		m_jitCache.init(pSize, [](JitCacheEntry* _ptr, size_t _count)
@@ -360,7 +365,7 @@ namespace dsp56k
 		if (m_jit.isVolatileP(_pc))
 			return nullptr;
 
-		if(!_allowCreate && _pc >= m_jitCache.size())
+		if(_pc >= m_jit.dsp().memory().sizeP() || (!_allowCreate && _pc >= m_jitCache.size()))
 			return nullptr;
 
 		ensureSize(_pc, _pc);
