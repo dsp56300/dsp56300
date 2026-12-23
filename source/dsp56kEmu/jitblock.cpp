@@ -1140,7 +1140,7 @@ namespace dsp56k
 				else
 				{
 					jumpToChild(child, JitCondCode::kZero);
-					m_asm.ret();
+					jumpToNextBlock(isFastInterrupt || !_chain);
 				}
 			}
 			else
@@ -1154,7 +1154,8 @@ namespace dsp56k
 		}
 		else
 		{
-			m_asm.ret();
+			// a mode change is handled by whoever called this block
+			jumpToNextBlock(isFastInterrupt || !_chain || info.hasFlag(JitBlockInfo::Flags::ModeChange));
 		}
 
 		profileEnd(lj);
@@ -1330,6 +1331,65 @@ namespace dsp56k
 #endif
 			m_asm.bind(l);
 		}
+	}
+
+	/*	Does what the trampoline does between two blocks: let the peripherals and interrupts run if there is something to do,
+		then jump to the block at the PC. The processor learns where a jump goes by the address of the jump, so every block
+		needs one of its own: a shared one is mispredicted most of the time.
+	*/
+	void JitBlock::jumpToNextBlock(const bool _return)
+	{
+#ifdef HAVE_ARM64
+		if(!_return)
+		{
+			const auto dspPtr = [this](const auto& _member, const size_t _size)
+			{
+				return Jitmem::makeRelativePtr(&_member, &m_dsp.regs(), regDspPtr, static_cast<uint32_t>(_size));
+			};
+
+			const auto arg0 = r64(g_funcArgGPs[0]);
+			const auto arg1 = r64(g_funcArgGPs[1]);
+			const auto func = r64(g_funcArgGPs[2]);
+
+			const auto somethingToDo = m_asm.newLabel();
+			const auto next = m_asm.newLabel();
+			const auto leave = m_asm.newLabel();
+
+			m_asm.ldr(func, dspPtr(m_dsp.getInterruptFunc(), 8));
+			m_asm.cmp(func, regPeriphFunc);
+			m_asm.b(asmjit::arm::CondCode::kNE, somethingToDo);
+			m_asm.ldr(arg0, Jitmem::makePtr(regPtrTargetClock, 8));
+			m_asm.ldr(arg1, dspPtr(m_dsp.getInstructionCounter(), 8));
+			m_asm.cmp(arg0, arg1);
+			m_asm.b(asmjit::arm::CondCode::kLS, somethingToDo);
+
+			m_asm.bind(next);
+			m_asm.ldr(func, dspPtr(m_dsp.getJitEntries(), 8));
+			m_asm.ldr(r32(arg1), dspPtr(m_dsp.regs().pc.var, 4));
+			m_asm.ldr(func, Jitmem::makePtr(func, arg1, 3, 8));
+			m_asm.mov(arg0, regDspPtr);
+			m_asm.br(func);
+
+			addColdCode([this, somethingToDo, next, leave, arg0, func]()
+			{
+				const auto returnAddress = JitReg64(30);
+
+				m_asm.bind(somethingToDo);
+				m_asm.cbz(regPeriphFunc, leave);
+				m_asm.subs(r32(regBlockCounter), r32(regBlockCounter), asmjit::Imm(1));
+				m_asm.b(asmjit::arm::CondCode::kLE, leave);
+				m_asm.push(returnAddress);
+				m_asm.sub(arg0, regDspPtr, asmjit::Imm(reinterpret_cast<const uint8_t*>(&m_dsp.regs()) - reinterpret_cast<const uint8_t*>(&m_dsp)));
+				m_asm.blr(func);
+				m_asm.pop(returnAddress);
+				m_asm.jmp(next);
+				m_asm.bind(leave);
+				m_asm.ret();
+			});
+			return;
+		}
+#endif
+		m_asm.ret();
 	}
 
 	void JitBlock::jumpToOneOf(const JitCondCode _ccTrue, const JitBlockRuntimeData* _childTrue, const JitBlockRuntimeData* _childFalse) const

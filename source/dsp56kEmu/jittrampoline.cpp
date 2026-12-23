@@ -9,10 +9,10 @@
 namespace dsp56k
 {
 #ifdef HAVE_ARM64
-	constexpr auto g_counter = JitReg64(23);
+	constexpr auto g_counter = regBlockCounter;
 	// hoisted constants for the inlined "is a peripheral due" test
-	constexpr auto g_periphFunc = JitReg64(19);
-	constexpr auto g_ptrTargetClock = JitReg64(21);
+	constexpr auto g_periphFunc = regPeriphFunc;
+	constexpr auto g_ptrTargetClock = regPtrTargetClock;
 #else
 	constexpr auto g_ptrDSP = asmjit::x86::r12;
 	constexpr auto g_counter = asmjit::x86::r13;
@@ -258,11 +258,13 @@ namespace dsp56k
 		}
 
 #ifdef HAVE_ARM64
+		// the blocks count too, see JitBlock::jumpToNextBlock
 		m_asm.subs(r32(g_counter), r32(g_counter), asmjit::Imm(1));
+		m_asm.b(asmjit::arm::CondCode::kGT, label);
 #else
 		m_asm.dec(asmjit::x86::ptr(asmjit::x86::regs::rsp, g_slotCounter, 4));
-#endif
 		m_asm.jnz(label);
+#endif
 
 #ifndef HAVE_ARM64
 		m_asm.add(asmjit::x86::regs::rsp, asmjit::Imm(g_additionalStackSize));
@@ -300,6 +302,9 @@ namespace dsp56k
 #ifdef HAVE_ARM64
 		saveBlockRegs(m_asm);
 		setMemRegs(m_asm);
+		// the caller has work to do after this one block, so the block must not go on to the next one
+		m_asm.push(r64(regPeriphFunc));
+		m_asm.mov(regPeriphFunc, asmjit::Imm(0));
 #else
 		m_asm.push(regDspPtr);
 		// blocks no longer preserve these, so this entry has to do it for its C++ caller
@@ -327,6 +332,7 @@ namespace dsp56k
 #endif
 
 #ifdef HAVE_ARM64
+		m_asm.pop(r64(regPeriphFunc));
 		restoreBlockRegs(m_asm);
 #else
 		for (size_t i=std::size(g_trampolineSavedGPs); i-- > 0;)

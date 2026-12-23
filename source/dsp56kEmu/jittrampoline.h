@@ -19,7 +19,11 @@ namespace dsp56k
 		typedef void (*TExecLoopFunc)(DSP*, uint32_t) noexcept;				// DSP, iteration count
 		typedef void (*TExecOneFunc)(JitDspPtr*, TWord, TJitFunc) noexcept;	// DspRegs, PC, function to be called
 
+#ifdef HAVE_ARM64
+		static constexpr uint32_t UnrollShift = 0;	// mostly the blocks jump to the next one by themselves
+#else
 		static constexpr uint32_t UnrollShift = 3;
+#endif
 		static constexpr uint32_t UnrollSize = 1<<UnrollShift;
 
 		JitTrampoline(DSP& _dsp);
@@ -50,6 +54,7 @@ namespace dsp56k
 			block is released once no generated code runs anymore.
 		*/
 		void releaseCode(TJitFunc _func);
+
 
 	private:
 		void stopped() noexcept

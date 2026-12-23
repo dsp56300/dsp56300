@@ -132,6 +132,7 @@ namespace dsp56k
 		JitReg64 getJumpTarget(const JitReg64& _dst, const JitBlockRuntimeData* _child) const;
 
 		void jumpToChild(const JitBlockRuntimeData* _child, JitCondCode _cc = JitCondCode::kMaxValue) const;
+		void jumpToNextBlock(bool _return);
 		void jumpToOneOf(JitCondCode _ccTrue, const JitBlockRuntimeData* _childTrue, const JitBlockRuntimeData* _childFalse) const;
 
 		JitRuntimeData& m_runtimeData;

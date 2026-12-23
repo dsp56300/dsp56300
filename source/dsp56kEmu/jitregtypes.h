@@ -35,6 +35,11 @@ namespace dsp56k
 
 	// Callee-saved GPs that blocks may treat as volatile, the trampoline saves them for all blocks that it runs.
 	// EVERY entry into a block must go through JitTrampoline for this and for the two addresses above to hold
+	// what the trampoline holds for the end of a block, see JitBlock::jumpToNextBlock. Blocks leave these alone
+	static constexpr auto regPeriphFunc = JitReg64(19);		// null if the block runs alone, see JitTrampoline::execOne
+	static constexpr auto regPtrTargetClock = JitReg64(21);
+	static constexpr auto regBlockCounter = JitReg64(23);
+
 	static constexpr JitReg64 g_trampolineSavedGPs[] = { JitReg64(22), JitReg64(26), JitReg64(27), JitReg64(28) };
 
 	// compared to X64, we use one additional temp because we do not have a fixed shift register, which leads to one additional temp register
