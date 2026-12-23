@@ -2,10 +2,10 @@
 
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
 #include <new>
 
+#include "dsp56kBase/mmuhelper.h"
 #include "dsp56kBase/semaphore.h"
 
 namespace dsp56k
@@ -68,16 +68,19 @@ namespace dsp56k
 		}
 
 	private:
-		struct Free { void operator()(void* _p) const { ::free(_p); } };
+		struct Free
+		{
+			size_t byteSize;
+			void operator()(void* _p) const { freePages(_p, byteSize); }
+		};
 		template<typename T> using Buffer = std::unique_ptr<T[], Free>;
 
-		// zeroed memory that the OS provides when it is used first
 		template<typename T> static Buffer<T> allocate(const size_t _count)
 		{
-			auto* p = static_cast<T*>(::calloc(_count, sizeof(T)));
+			auto* p = static_cast<T*>(allocatePages(_count * sizeof(T)));
 			if(!p)
 				throw std::bad_alloc();
-			return Buffer<T>(p);
+			return Buffer<T>(p, Free{_count * sizeof(T)});
 		}
 
 		void store(const TFrame& _frame)

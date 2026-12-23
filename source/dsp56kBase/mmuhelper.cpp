@@ -1,7 +1,5 @@
 #include "mmuhelper.h"
 
-#ifndef __ANDROID__
-
 #include "logging.h"
 
 #ifdef _WIN32
@@ -25,36 +23,50 @@
 
 namespace dsp56k
 {
-#ifdef __APPLE__
-	uint8_t* mapCopies(const void* _block, const size_t _blockBytes, const size_t _count)
+#ifdef _WIN32
+	void* allocatePages(const size_t _byteSize)
 	{
-		const auto task = mach_task_self();
-
-		mach_vm_address_t base = 0;
-		if(mach_vm_allocate(task, &base, _blockBytes * _count, VM_FLAGS_ANYWHERE) != KERN_SUCCESS)
-			return nullptr;
-
-		// without a block, the range stays what it is, zeroes
-		for(size_t i=0; _block && i<_count; ++i)
-		{
-			mach_vm_address_t target = base + i * _blockBytes;
-			vm_prot_t cur, max;
-			if(mach_vm_remap(task, &target, _blockBytes, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, task, reinterpret_cast<mach_vm_address_t>(_block), TRUE, &cur, &max, VM_INHERIT_DEFAULT) != KERN_SUCCESS)
-			{
-				LOG("Failed to map block " << i << " of " << _count);
-				unmapCopies(reinterpret_cast<void*>(base), _blockBytes * _count);
-				return nullptr;
-			}
-		}
-		return reinterpret_cast<uint8_t*>(base);
+		return VirtualAlloc(nullptr, _byteSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
 	}
 
-	void unmapCopies(void* _addr, const size_t _byteSize)
+	void freePages(void* _addr, size_t)
 	{
-		mach_vm_deallocate(mach_task_self(), reinterpret_cast<mach_vm_address_t>(_addr), _byteSize);
+		VirtualFree(_addr, 0, MEM_RELEASE);
+	}
+#else
+	void* allocatePages(const size_t _byteSize)
+	{
+		auto* p = mmap(nullptr, _byteSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		return p == MAP_FAILED ? nullptr : p;
+	}
+
+	void freePages(void* _addr, const size_t _byteSize)
+	{
+		munmap(_addr, _byteSize);
 	}
 #endif
 
+#ifdef __APPLE__
+	void* mapCopies(const void* _block, const size_t _blockBytes, const size_t _count)
+	{
+		auto* base = static_cast<uint8_t*>(allocatePages(_blockBytes * _count));
+
+		for(size_t i=0; base && i<_count; ++i)
+		{
+			auto target = reinterpret_cast<mach_vm_address_t>(base + i * _blockBytes);
+			vm_prot_t cur, max;
+			if(mach_vm_remap(mach_task_self(), &target, _blockBytes, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), reinterpret_cast<mach_vm_address_t>(_block), TRUE, &cur, &max, VM_INHERIT_DEFAULT) != KERN_SUCCESS)
+			{
+				LOG("Failed to map block " << i << " of " << _count);
+				freePages(base, _blockBytes * _count);
+				return nullptr;
+			}
+		}
+		return base;
+	}
+#endif
+
+#ifndef __ANDROID__
 	MmuHelper::~MmuHelper()
 	{
 		releaseAll();
@@ -184,7 +196,7 @@ namespace dsp56k
 		m_hBackingStore = InvalidHandle;
 	}
 
-	void* MmuHelper::mapRegion(const size_t _backingByteOffset, const size_t _byteSize, void* _targetAddr)
+	void* MmuHelper::mapRegion(const size_t _backingByteOffset, const size_t _byteSize, void* _targetAddr, bool)
 	{
 		if (m_usePlaceholders)
 		{
@@ -300,13 +312,14 @@ namespace dsp56k
 		m_hBackingStore = InvalidHandle;
 	}
 
-	void* MmuHelper::mapRegion(const size_t _backingByteOffset, const size_t _byteSize, void* _targetAddr)
+	void* MmuHelper::mapRegion(const size_t _backingByteOffset, const size_t _byteSize, void* _targetAddr, const bool _lock)
 	{
 		errno = 0;
 		auto* p = mmap(_targetAddr, _byteSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, m_hBackingStore, static_cast<off_t>(_backingByteOffset));
 		if (p == _targetAddr)
 		{
-			mlock(p, _byteSize);
+			if (_lock)
+				mlock(p, _byteSize);
 			m_mappedRegions.insert(std::make_pair(p, _byteSize));
 			return p;
 		}
@@ -335,6 +348,5 @@ namespace dsp56k
 	}
 
 #endif
-}
-
 #endif
+}

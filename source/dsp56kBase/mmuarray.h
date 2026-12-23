@@ -199,7 +199,7 @@ namespace dsp56k
 			if (m_useMmu)
 			{
 #ifdef __APPLE__
-				unmapCopies(m_ptr, m_size * sizeof(T));
+				freePages(m_ptr, m_size * sizeof(T));
 #else
 				m_mmu.releaseAll();
 #endif
@@ -228,15 +228,15 @@ namespace dsp56k
 		bool initCopies()
 		{
 			const auto blockBytes = m_blockSize * sizeof(T);
-			auto* block = static_cast<T*>(static_cast<void*>(mapCopies(nullptr, blockBytes, 1)));
+			auto* block = static_cast<T*>(allocatePages(blockBytes));
 			if (!block)
 				return false;
 
 			m_fillFunc(block, m_blockSize);
 			const auto* bytes = static_cast<const uint8_t*>(static_cast<const void*>(block));
 			const bool isZero = std::all_of(bytes, bytes + blockBytes, [](const uint8_t _b) { return _b == 0; });
-			m_ptr = static_cast<T*>(static_cast<void*>(mapCopies(isZero ? nullptr : block, blockBytes, m_numBlocks)));
-			unmapCopies(block, blockBytes);
+			m_ptr = static_cast<T*>(isZero ? allocatePages(blockBytes * m_numBlocks) : mapCopies(block, blockBytes, m_numBlocks));
+			freePages(block, blockBytes);
 
 			if (!m_ptr)
 				return false;
