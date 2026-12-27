@@ -67,8 +67,6 @@ namespace dsp56k
 			return m_mode;
 		}
 
-		void notifyPMemWrite(TWord _addr, bool _isCurrentChain);
-
 		// drop the single instruction blocks kept for reuse at this address
 		void releaseSingleOpCache(TWord _pc);
 

@@ -124,6 +124,7 @@ namespace dsp56k
 	{
 		m_emitters.reserve(16);
 		m_blockRuntimeDatas.reserve(0x10000);
+		m_blockCounts.resize(_dsp.memory().sizeP(), 0);
 
 #if WAIT_FOR_PROFILER
 		// Wait for VTune profiler, somehow it does not immediately say that it is present
@@ -259,8 +260,14 @@ namespace dsp56k
 	{
 		m_dsp.memory().forEachAlias(_offset, [this](const TWord _addr)
 		{
-			for (auto& it : m_chains)
-				it.second->notifyPMemWrite(_addr, it.second.get() == m_currentChain);
+			if (hasBlockAt(_addr))
+			{
+				for (auto& it : m_chains)
+					it.second->destroy(_addr);
+			}
+
+			if (m_currentChain)
+				m_currentChain->setMaxUsedPAddress(_addr);
 
 			m_maxUsedPAddress = std::max(m_maxUsedPAddress, static_cast<size_t>(_addr));
 		});
@@ -362,17 +369,8 @@ namespace dsp56k
 			return;
 
 		// see JitConfig::trackVolatilePMemory
-		if (m_config.trackVolatilePMemory)
-		{
-			for (const auto& it : m_chains)
-			{
-				if (it.second->getBlock(pMemWriteAddr))
-				{
-					m_volatileP.insert(pMemWriteAddr);
-					break;
-				}
-			}
-		}
+		if (m_config.trackVolatilePMemory && hasBlockAt(pMemWriteAddr))
+			m_volatileP.insert(pMemWriteAddr);
 
 		notifyProgramMemWrite(pMemWriteAddr);
 		m_dsp.notifyProgramMemWrite(pMemWriteAddr);

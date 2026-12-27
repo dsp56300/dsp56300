@@ -79,6 +79,7 @@ namespace dsp56k
 
 		void blockDestroyedWhileRunning();
 		void branchOutOfPMemory();
+		void codeOverwrittenInAllModes();
 		void receivePollAfterClockRestart();
 		void receivePollBtstBranchAfterClockRestart();
 		void doLoopExitOnPendingInterrupt();

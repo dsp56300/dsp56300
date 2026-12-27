@@ -51,6 +51,11 @@ namespace dsp56k
 		static Jit* toJitPtr(DspRegs* _regs);
 		void notifyProgramMemWrite(const TWord _offset);
 
+		// Number of chains that have a block covering a P address. Most P writes do not hit code, they need not ask any chain
+		void addBlockAt(const TWord _pc)		{ ++m_blockCounts[_pc]; }
+		void removeBlockAt(const TWord _pc)		{ --m_blockCounts[_pc]; }
+		bool hasBlockAt(const TWord _pc) const	{ return _pc < m_blockCounts.size() && m_blockCounts[_pc]; }
+
 		void run(TWord _pc) noexcept;
 		void runCheckPMemWrite(TWord _pc) noexcept;
 		void runCheckPMemWriteAndModeChange(TWord _pc) noexcept;
@@ -135,6 +140,7 @@ namespace dsp56k
 		JitConfig m_config;
 
 		size_t m_maxUsedPAddress = 0;
+		std::vector<uint32_t> m_blockCounts;
 
 		// the following data is accessed by JIT code at runtime, it NEEDS to be put last into this struct to be
 		// able to use ARM relative addressing, see member ordering in dsp.h
