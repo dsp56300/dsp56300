@@ -1,4 +1,5 @@
 #include <iostream>
+#include <iterator>
 #include "jitdspregpool.h"
 #include "jitunittests.h"
 
@@ -70,6 +71,7 @@ namespace dsp56k
 
 		blockDestroyedWhileRunning();
 		branchOutOfPMemory();
+		codeOverwrittenInAllModes();
 		receivePollAfterClockRestart();
 		receivePollBtstBranchAfterClockRestart();
 		doLoopExitOnPendingInterrupt();
@@ -1301,6 +1303,57 @@ namespace dsp56k
 		verify(dsp.getPC().toWord() == g_bootRom);
 
 		dsp.getJit().setConfig(oldConfig);
+	}
+
+	/*	Every DSP mode has its own blocks. A write to P memory has to destroy the blocks of all modes at that address, also
+		if the write comes from another mode and also if a block was taken from the single op cache.
+	*/
+	void JitUnittests::codeOverwrittenInAllModes()
+	{
+		constexpr TWord g_pc = 0x3300;
+		constexpr TWord g_end = 0x3310;
+		constexpr TWord g_incA = 0x000008;
+		constexpr TWord g_incB = 0x000009;
+		constexpr TWord g_modes[] = {0xffffff, 0x00000f, 0x000000};
+
+		dsp.resetHW();
+		dsp.setALU(false, TReg56(static_cast<TReg56::MyType>(0)));
+		dsp.setALU(true, TReg56(static_cast<TReg56::MyType>(0)));
+
+		dsp.memWriteP(g_pc, g_incA);
+		emitToMemory(0x0af080, g_end, g_pc + 1);				// jmp >g_end
+		emitToMemory(0x0af080, g_end, g_end);					// jmp >g_end, stays there
+
+		auto runInAllModes = [&](const TWord _pc)
+		{
+			for (const auto m : g_modes)
+			{
+				dsp.regs().m[0].var = m;
+				dsp.getJit().resetHW();							// picks up the mode
+				dsp.setPC(_pc);
+				execUntil(g_end);
+			}
+		};
+
+		runInAllModes(g_pc + 1);								// the jump is a block of its own, the inc in front of it, too
+
+		constexpr int64_t g_modeCount = std::size(g_modes);
+
+		for (int64_t i=1; i<=3; ++i)
+		{
+			dsp.memWriteP(g_pc, g_incA);
+			runInAllModes(g_pc);
+			verify(dsp.aluA().var == g_modeCount * i);
+			verify(dsp.aluB().var == g_modeCount * (i - 1));
+
+			dsp.memWriteP(g_pc, g_incB);
+			runInAllModes(g_pc);
+			verify(dsp.aluA().var == g_modeCount * i);
+			verify(dsp.aluB().var == g_modeCount * i);
+		}
+
+		dsp.regs().m[0].var = 0xffffff;
+		dsp.getJit().resetHW();
 	}
 
 	/*	A poll for the first received word right after the serial clock restarted. The clock converts the cycles to
